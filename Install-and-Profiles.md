@@ -275,7 +275,7 @@ Installs through the prompt routes are recorded in `installs.json` in the state 
 The decoders (`02452dd`) treat their input as hostile, because another program wrote it:
 
 - `snappy.ts` checks every length and offset before use and rejects an uncompressed length more than 32 times the input, so a corrupt preamble can't become a huge allocation. Overlapping back-copies are done byte by byte, which is how Snappy encodes runs. Framed chunks carry a masked CRC-32C. Firefox computes it without the final inversion the framing spec calls for, so both the spec value and Firefox's are accepted.
-- `structured-clone.ts` reads 8-byte pairs (data low, tag high) and decodes only what `storage.local` values contain: objects, arrays, strings (Latin-1 or UTF-16, padded to 8 bytes), int32, doubles (any pair whose tag is at or below `0xfff00000`), booleans, null, undefined and back-references. Anything else throws, naming its tag. Properties are set with `defineProperty`, so a `__proto__` key stays an own property instead of changing the prototype.
+- `structured-clone.ts` reads 8-byte pairs (data low, tag high) and decodes only what `storage.local` values contain: objects, arrays, strings (Latin-1 or UTF-16, padded to 8 bytes), int32, doubles (any pair whose tag is at or below `0xfff00000`), booleans, null, undefined and back-references. Anything else throws, naming its tag. Properties are set with `defineProperty`, so a `__proto__` key stays an own property instead of changing the prototype. The header pair holds the scope in its low 16 bits and, since Firefox 162, the format version in its high 16; a version above 9 is refused (`c48ff2e`).
 
 ---
 

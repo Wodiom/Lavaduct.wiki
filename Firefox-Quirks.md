@@ -654,7 +654,7 @@ Firefox has no side panel. It has a sidebar: one per window, opened by the user 
 
 **Symptom.** Claude in Chrome gives each tab its own panel (`setOptions({ tabId, path: "sidepanel.html?tabId=..." })`) and the page reads its tab from the URL. In the sidebar's default page it found no tab, and its browser tools answered "No tab available".
 
-**Workaround.** Only for an add-on that declares no default panel: the panel each tab was given is recorded in `storage.session`. When the sidebar page loads on a tab that has one, it is pinned for the whole window (`setPanel({ windowId })`) so it stays put across tab switches. On a tab without one, the page asks the background, which runs the extension's own `action.onClicked` listeners for that tab, exactly what a toolbar click would do. The request travels as an internal message the extension never sees (E4).
+**Workaround.** Only for an add-on that declares no default panel: the panel each tab was given is recorded in `storage.session`. When the sidebar page loads on a tab that has one, it is pinned for the whole window (`setPanel({ windowId })`) so it stays put across tab switches. On a tab without one, the page asks the background, which runs the extension's own `action.onClicked` listeners for that tab, exactly what a toolbar click would do. The request travels as an internal message the extension never sees (E4). The pin waits on two lookups, the window's active tab and then its record, so a tab switch in the first moments after the page loads still shows the default page, and that page asks for a panel for the new tab.
 
 **Source.** `src/runtime/firefox-compat-shim.js` `settleSidebar`, `rememberTabPanel`, `tabPanel`, `recordActionListeners`; `noDefaultPanel` from `src/convert.ts`. Commit `332d83b`.
 
@@ -1337,15 +1337,15 @@ See [[Install and Profiles]].
 
 ### O4. Keys, rows and values in Firefox's own formats
 
-**Firefox.** Keys use IndexedDB's key encoding over UTF-16 code units with trailing zero bytes trimmed. Row values are raw Snappy blocks. Values are SpiderMonkey structured clones.
+**Firefox.** Keys use IndexedDB's key encoding over UTF-16 code units with trailing zero bytes trimmed. Row values are raw Snappy blocks. Values are SpiderMonkey structured clones. A clone starts with a header pair (tag `0xfff10000`) whose data was the scope alone until Firefox 162. Since then ([bug 2061903](https://bugzilla.mozilla.org/show_bug.cgi?id=2061903)) the scope is the low 16 bits and the clone format version, 9, the high 16; clones written earlier read as version 0.
 
-**Symptom.** The row isn't found, or can't be decoded.
+**Symptom.** The row isn't found, or can't be decoded. Before `c48ff2e` the reader took the header's whole data word for the scope, so it refused everything Firefox 162 wrote with "Structured clone has an invalid scope (589827)" (`0x90003`: version 9, scope 3).
 
-**Workaround.** An IndexedDB key encoder, a raw Snappy decoder, and a structured-clone reader for the plain data the ring holds (objects, arrays, Latin-1 and UTF-16 strings, numbers, booleans, null, undefined, back-references).
+**Workaround.** An IndexedDB key encoder, a raw Snappy decoder, and a structured-clone reader for the plain data the ring holds (objects, arrays, Latin-1 and UTF-16 strings, numbers, booleans, null, undefined, back-references). The reader splits the header into scope and version and refuses a version above 9, as Firefox refuses one newer than its own.
 
-**Source.** `src/firefox/idb-key.ts` `encodeIdbStringKey`; `src/firefox/snappy.ts` `snappyDecompressRaw`; `src/firefox/structured-clone.ts` `readStructuredClone`. Commit `02452dd`.
+**Source.** `src/firefox/idb-key.ts` `encodeIdbStringKey`; `src/firefox/snappy.ts` `snappyDecompressRaw`; `src/firefox/structured-clone.ts` `readStructuredClone`. Commit `02452dd`; the versioned header `c48ff2e`.
 
-**Tests.** `test/storage-idb-key.test.js`, `test/storage-snappy.test.js`, `test/storage-structured-clone.test.js`.
+**Tests.** `test/storage-idb-key.test.js`, `test/storage-snappy.test.js`, `test/storage-structured-clone.test.js` ("a clone whose header carries the format version, as Firefox 162 writes it, decodes", "a clone in a format version newer than the reader knows is refused").
 
 ---
 

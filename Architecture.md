@@ -168,7 +168,7 @@ These are the conventions the code relies on. Breaking one tends to fail quietly
 
 **The shim only fills gaps.** Firefox implements most of `chrome.*`. The shim defines a member only where Firefox has none, and wraps a Firefox method only to translate an argument or answer Chrome and Firefox disagree on. Parts with side effects (favicon handling wraps `fetch`, the new-tab fix wraps `tabs.create`, the service-worker emulation) are switched on only when `scanUsage` in `shim.ts` finds code that needs them.
 
-**What a build doesn't need isn't in it.** `debug-ring.js` and `cdp-emulation.js` are joined into the shim by exact-string splice only when `--debug` or the debugger emulation calls for them, so a release shim contains no disabled trace or CDP code.
+**What a build doesn't need isn't in it.** `debug-ring.js` and `cdp-emulation.js` are joined into the shim by exact-string splice only when `--debug` or the debugger emulation calls for them, so a release shim contains no disabled trace or CDP code. The splice markers, here and in the page bridge, are whole lines ending in `\n`. A file checked out with CRLF line endings loses the spliced code without an error, which is why `.gitattributes` checks every file out with LF (`c772cab`).
 
 **Nothing from the extension is interpolated into code.** The shim's config goes in as one `JSON.stringify` literal (with U+2028/U+2029 escaped) replacing `__SHIM_CONFIG_JSON__`. The page bridge templates take the Chrome ID through placeholders.
 

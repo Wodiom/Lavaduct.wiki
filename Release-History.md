@@ -8,7 +8,11 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ## Unreleased
 
-Nothing yet. `main` is at the `v0.1.0` tag (`7b8cd0c`).
+Since `v0.1.0` (`7b8cd0c`):
+
+- Read structured clones whose header carries the format version, so `--logs` works with Firefox 162 and later (`c48ff2e`). See [[Firefox Quirks]] O4.
+- Check out every file with LF line endings, so the shim's splices work in a Windows checkout (`c772cab`).
+- Fixed the tests that failed or hung on the Windows and Linux CI runners (`126bd63`, `a4dfb3b`, `bc8064b`, `3482e01`), and stopped a stuck CI job after 30 minutes (`d7a8966`). See [[Testing and Debugging]].
 
 ---
 

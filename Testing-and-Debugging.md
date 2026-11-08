@@ -53,7 +53,7 @@ At v0.1.0 the suite has 54 test files and 342 tests as `node --test` counts them
 | Staging and the background | `background-wire` (9), `input-stage` (7), `input-extract` (3), `zip-read` (8), `zip-write` (4) | Temp folders; a CRX3 is built in the test |
 | Shim and bridges | `shim-sidepanel` (14), `shim-firefox-gaps` (15), `shim-debugger` (12), `shim-favicon` (9), `shim-identity` (8), `shim-offscreen` (7), `shim-panel-query` (7), `shim-oninstalled` (4), `shim-html-inject` (4), `shim-enums` (3), `shim-sw-scope` (2), `shim-backend-origin` (2), `shim-debug` (2), `oauth-bridge` (13), `frame-grants` (4) | The generated shim, run in `node:vm` against a fake `browser` |
 | Finding and driving Firefox | `firefox-platform` (9), `firefox-profiles` (8), `firefox-install` (8), `firefox-locate` (5), `firefox-cityhash` (3), `firefox-extensions-json` (2), `firefox-launch` (1), `firefox-rdp` (6), `native-hosts` (6) | Fixture files under a fake home; a fake devtools server; a shell script standing in for Firefox |
-| `--logs` | `storage-read-debug-log` (9), `storage-snappy` (5), `storage-structured-clone` (5), `storage-idb-key` (2) | Files captured from a headless Firefox 158 |
+| `--logs` | `storage-read-debug-log` (9), `storage-snappy` (5), `storage-structured-clone` (7), `storage-idb-key` (2) | Files captured from a headless Firefox 158 |
 | AMO | `amo-sign` (20), `addon-id-derive` (5), `amo-credentials` (3), `amo-jwt` (2) | `amo-sign` talks to a fake AMO on a local HTTP server; no test reaches the real AMO |
 | CLI | `cli-convert` (6), `cli-analyze` (4), `cli-config` (4), `cli-route` (4), `cli-profile-commands` (4), `cli-temporary-install` (4) | `dist/cli.js` in a child process; `cli-route` calls `chooseRoute` directly |
 | Real Firefox | `firefox-bidi` (3), `firefox-debugger` (1), `firefox-framed-site` (1), `firefox-sidebar-tab` (1) | Headless Firefox on a throwaway profile |
@@ -72,7 +72,7 @@ Four files in `test/` aren't tests themselves.
 
 **`test/firefox-fixtures.js`** has `withFakeHome(fn)`, which points `HOME`, `USERPROFILE` and `APPDATA` at a temp folder with an empty profile root and a fake install, and clears `XDG_CONFIG_HOME` and `MOZ_LEGACY_HOME`, then restores everything afterwards.
 
-**`test/firefox-devtools.js`** has `startPrivilegedFirefox(install, profile)`. It starts a headless Firefox with its devtools server, connects, and returns `chrome(js)`, which evaluates `js` in Firefox's parent process and resolves with the result, plus `installAddon(dir)` and `close()`. That's how a test reaches Firefox's own UI (the sidebar, the selected tab), which neither add-on APIs nor WebDriver BiDi can. It also closes the onboarding dialog a new profile shows, which otherwise blocks tab switching.
+**`test/firefox-devtools.js`** has `startPrivilegedFirefox(install, profile)`. It starts a headless Firefox with its devtools server, connects, and returns `chrome(js)`, which evaluates `js` in Firefox's parent process and resolves with the result, plus `installAddon(dir)` and `close()`. That's how a test reaches Firefox's own UI (the sidebar, the selected tab), which neither add-on APIs nor WebDriver BiDi can. It also closes the onboarding dialog a new profile shows, which otherwise blocks tab switching. `close()` asks Firefox to quit, kills it after ten seconds, and then waits until the profile is released. On Windows `firefox.exe --headless` is the launcher process, and the browser it started can hold the profile for a moment after the launcher is gone (`bc8064b`).
 
 **`test/fixtures/storage/`** is a profile captured from a headless Firefox 158 with three temporary add-ons: a `prefs.js` with their UUIDs, and their `storage.local` databases, one with a value large enough to live in the `.files` folder, one with its newest rows only in the `-wal`. `types.clone`, `types.snappy` and `types.framed` are the decoder fixtures. The captured `prefs.js` sets `extensions.webextensions.keepStorageOnUninstall` and `keepUuidOnUninstall`, which lavaduct itself never sets.
 
@@ -80,7 +80,7 @@ Four files in `test/` aren't tests themselves.
 
 ## Tests that need a real Firefox
 
-These find a Firefox with the same code the CLI uses, `selectFirefox(findFirefoxInstalls())` (release if installed, otherwise the first install found), and skip with "no Firefox install found" when there's none. They run Firefox headless on throwaway profiles, never on yours, and take minutes, with per-test timeouts of three to four minutes.
+These find a Firefox with the same code the CLI uses, `selectFirefox(findFirefoxInstalls())` (release if installed, otherwise the first install found), and skip with "no Firefox install found" when there's none. They run Firefox headless on throwaway profiles, never on yours, and take minutes, with per-test timeouts of three to four minutes. On the CI runners that means the release Firefox the macOS and Windows images ship (159.0.1 in November 2026), and Nightly only on Linux, whose image has no Firefox besides the one `setup-firefox` installs.
 
 | File | Tests | What it does in Firefox | Extra skips |
 |---|---|---|---|
@@ -88,7 +88,7 @@ These find a Firefox with the same code the CLI uses, `selectFirefox(findFirefox
 | `firefox-bidi` | 3 | A BiDi session installs and uninstalls an add-on; a quit frees the profile; an `.xpi` isn't handed to another install's profile | Two skip on Windows |
 | `firefox-debugger` | 1 | A converted extension drives a local page through the emulated `chrome.debugger` | |
 | `firefox-framed-site` | 1 | A site framed in the add-on's page reaches it, gets an answer built from Chrome's enums, and hands its parent a port | |
-| `firefox-sidebar-tab` | 1 | The sidebar's page keeps the tab its panel belongs to, opened from the toolbar, from Firefox's menu and after tab switches (through `startPrivilegedFirefox`) | |
+| `firefox-sidebar-tab` | 1 | The sidebar's page keeps the tab its panel belongs to, opened from the toolbar, from Firefox's menu and after tab switches (through `startPrivilegedFirefox`). Before switching tabs it waits for the page to pin its panel for the window, read from Firefox's `sidebarAction` | |
 | `cli-profile-commands` | 1 of 4 | "--uninstall of an add-on the profile doesn't have fails before starting Firefox" needs an install to resolve, though it never launches it | |
 
 `firefox-debugger` and `firefox-framed-site` share a pattern that's easy to reuse: the probe extension writes its own observations into `storage.local` under `__viaduct_debug_log__`, as `{ t, ctx, msg }` entries, and the test polls them with `readDebugLog` from the profile while Firefox runs. `cli-temporary-install` reports over HTTP to a local server instead.
@@ -103,19 +103,23 @@ Other tests skip for reasons of their own:
 
 ## CI
 
-`.github/workflows/test.yml` runs on every push to `main` and every pull request, on `macos-latest`, `windows-latest` and `ubuntu-latest` with `fail-fast: false`. It installs Node 22 and Firefox Nightly (`browser-actions/setup-firefox`, `latest-nightly`), then runs `npm ci`, `npm run typecheck` and `npm test`. A skipped test passes CI. The job sets no `timeout-minutes`.
+`.github/workflows/test.yml` runs on every push to `main` and every pull request, on `macos-latest`, `windows-latest` and `ubuntu-latest` with `fail-fast: false`. It installs Node 22 and Firefox Nightly (`browser-actions/setup-firefox`, `latest-nightly`), then runs `npm ci`, `npm run typecheck` and `npm test`. A skipped test passes CI. Each job stops after 30 minutes, so a test file that never exits fails the run instead of holding it for GitHub's six-hour limit (`d7a8966`).
+
+`.gitattributes` checks every file out with LF line endings, Windows included (`c772cab`). The shim and the page bridge are spliced together at marker lines that end in `\n`, and a CRLF checkout drops the spliced code without an error. See [[Architecture]].
 
 `.github/workflows/publish.yml` runs when a GitHub release is published. On `macos-latest` it updates npm (trusted publishing needs a recent one), runs `npm ci` and `npm test`, then `npm publish --provenance --access public`, authenticated through OIDC (`id-token: write`) rather than a stored token. Both workflows came in `f9b5a22`.
 
-**State at v0.1.0.** The *Test* run for the tagged commit `7b8cd0c` passed on macOS and failed elsewhere. Linux (Nightly 162) failed 2 of 342 tests: `firefox-debugger` ("the extension finished: {}") and `firefox-framed-site`. Those two are the only tests that read their results from the running Firefox's profile with `readDebugLog`; the other Firefox tests, which check their results over HTTP, through the devtools server or through BiDi itself, pass there. The Linux log also shows Firefox's sandbox failing to create a user namespace (`CanCreateUserNamespace() unshare(CLONE_NEWPID): EPERM`). The cause hasn't been diagnosed. Windows failed the same two tests plus two more, then hung until GitHub's six-hour job limit:
+**What failed at v0.1.0.** The *Test* run for the tagged commit `7b8cd0c` passed on macOS, failed on Linux, and hung on Windows until GitHub's six-hour limit. There were five separate causes:
 
-- "with --no-firefox-restart, a temporary install leaves alone a Firefox that has the profile open without remote debugging" failed in its cleanup hook with `EBUSY` on the profile's `cert9.db`, because Firefox still held the profile when the temp folder was removed.
-- "Linux: each kind of install reads its own profile root" compares paths built with `path.join`, which uses backslashes on Windows. Unlike the other Linux tests in that file it has no POSIX-only skip.
-- The log stops after the last `firefox-rdp` test. The next file in order is `firefox-sidebar-tab`, the one test that drives Firefox's UI through `startPrivilegedFirefox`.
+- Linux ran the live tests on Nightly 162. Since Firefox 162 (bug 2061903) a structured clone's header carries the format version, and the decoder refused every value Nightly wrote with "invalid scope (589827)". `firefox-debugger` and `firefox-framed-site` read their results back with `readDebugLog`, so both waited a minute and found nothing. Fixed in `c48ff2e`; see [[Firefox Quirks]] O4.
+- Git on the Windows runner checked text files out with CRLF. None of the shim's splice markers matched, so every shim built there lacked `cdp-emulation.js` and the frame templates: the debugger probe found no `chrome.debugger`, and the framed site never saw its parent as the Chrome origin. Fixed by `.gitattributes` (`c772cab`). The npm package was never affected, because it's packed from LF files.
+- `firefox-sidebar-tab` closed Firefox in a `t.after` hook added after the one that deletes its scratch folder. `node:test` runs after hooks in the order they were added and stops at the first one that throws. On Windows the delete threw `EBUSY` while Firefox still had the profile open, so Firefox was never closed and the test file never exited. That was the six-hour hang (`bc8064b`).
+- "with --no-firefox-restart, a temporary install leaves alone a Firefox that has the profile open without remote debugging" killed the Firefox it had started and removed the profile right away. On Windows that process is the launcher, which takes the browser down through a job object when it dies, and the browser still held `cert9.db` when the folder was removed (`126bd63`).
+- "Linux: each kind of install reads its own profile root" spelled one expected path with forward slashes, while `linuxProfileRoot` uses `path.join`, which gives backslashes on Windows (`a4dfb3b`).
 
 The release's *Publish to npm* run was cancelled; see [[Release History]].
 
-**A flaky test.** "the sidebar's page keeps the tab its panel belongs to, wherever Firefox opens it" failed once in a full local run and passed on its own and in later full runs. It looks like timing under load; nobody has fixed it.
+**The sidebar test's tab switch.** The sidebar page pins its tab's panel for the window only after two lookups, the window's active tab and then that tab's record in `storage.session`. A tab switch before the pin still shows Firefox's default page, which asks for a panel for the new tab (see [[Firefox Quirks]] G5). The test used to switch as soon as the page's URL changed. It lost that race once in a while locally, and on every Linux and macOS CI run once the fixes above were in, probably because the other live tests then ran their full workload alongside it. It now waits for Firefox's `sidebarAction` to report the window's panel before switching (`3482e01`). Delaying the pin by 800 ms in a built shim reproduces the old failure.
 
 **Where `docs/design.md` is ahead of the suite.** Its Testing section says the integration tests install through the unsigned and temporary routes, and that an opt-in AMO test signs a fixture when `AMO_TEST_KEY` and `AMO_TEST_SECRET` are set. Neither exists. Only the temporary route is installed into a real Firefox; the unsigned route is exercised as far as `--sign unsigned --no-launch` (`cli-convert`), and AMO only against the fake server in `amo-sign`. The design's source layout also names `scripts/gen-compat.ts`; the file is `scripts/gen-compat.mjs`.
 
@@ -132,6 +136,8 @@ Follow the files around it:
 - Test names are sentences about behavior ("a 429 is waited out for Retry-After and the request retried"). Where a Firefox behavior or a real extension made the test necessary, a comment above it says which.
 
 A behavior that only real Firefox shows gets a live test shaped like `firefox-debugger.test.js`: write a small extension into a temp folder, convert it with `convert()` from `dist/convert.js`, start a headless Firefox on a fresh profile (`BidiSession.start` or `startPrivilegedFirefox`), load the staged folder, have the extension write what it saw to `storage.local` under `__viaduct_debug_log__`, poll it with `readDebugLog`, and close Firefox in a `finally`.
+
+Close Firefox in that `finally`, or at least before the profile's folder is removed, and wait for it to let go of the profile. An after hook added later won't do: `node:test` runs after hooks in the order they were added and skips the rest once one throws, and Windows refuses to delete files Firefox still has open. A Firefox left running keeps the test file's process alive.
 
 ---
 
