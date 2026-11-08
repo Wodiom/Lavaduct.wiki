@@ -1,0 +1,220 @@
+# Testing and Debugging
+
+How the test suite is laid out, which tests need a real Firefox and how they get out of the way when there isn't one, what CI runs, and how to debug a converted add-on once it's loaded in Firefox.
+
+Unlike viaduct-cli's, lavaduct's suite is committed: every file under `test/` is tracked in git, and a fresh clone runs all of it.
+
+---
+
+## Contents
+
+- [Running the tests](#running-the-tests)
+- [What the suite covers](#what-the-suite-covers)
+- [The helpers](#the-helpers)
+- [Tests that need a real Firefox](#tests-that-need-a-real-firefox)
+- [CI](#ci)
+- [Writing a test](#writing-a-test)
+- [Debugging a converted add-on](#debugging-a-converted-add-on)
+
+---
+
+## Running the tests
+
+```bash
+npm test            # build, then run every test file under node:test
+npm run typecheck   # tsc --noEmit, types only
+```
+
+`npm test` is `npm run build && node --test "test/*.test.js"`.
+
+The build has to come first, because every test imports from `dist/`, not `src/`. Running `node --test` after editing `src/` without building tests the old code. `scripts/build.mjs` deletes `dist/`, runs `tsc`, then copies `src/runtime/` and `src/templates/` (the plain-JS shim, debugger emulation and bridge templates) next to the compiled output.
+
+The glob is quoted on purpose: `node --test` expands `test/*.test.js` itself instead of leaving it to the shell, so the same script works in Windows shells, which don't expand globs.
+
+The runner is Node's built-in `node:test` with `node:assert/strict`; there's no other test dependency. Node 22.13 or newer is required, as for the CLI: the `--logs` tests need `node:sqlite` and the BiDi tests need the global `WebSocket`.
+
+To run part of the suite, build once and point `node --test` at a file or a name pattern:
+
+```bash
+npm run build
+node --test test/shim-sidepanel.test.js
+node --test --test-name-pattern "sidebar" "test/*.test.js"
+```
+
+At v0.1.0 the suite has 54 test files and 342 tests as `node --test` counts them (a few tests are generated in loops).
+
+---
+
+## What the suite covers
+
+| Area | Files | How they run |
+|---|---|---|
+| Manifest and DNR | `manifest-transform` (19), `manifest-analysis` (12), `manifest-compat-table` (6), `manifest-version` (6), `dnr-firefox-rules` (12), `analyze-scan` (8), `report-summary` (6) | Plain function calls on manifests and temp folders |
+| Staging and the background | `background-wire` (9), `input-stage` (7), `input-extract` (3), `zip-read` (8), `zip-write` (4) | Temp folders; a CRX3 is built in the test |
+| Shim and bridges | `shim-sidepanel` (14), `shim-firefox-gaps` (15), `shim-debugger` (12), `shim-favicon` (9), `shim-identity` (8), `shim-offscreen` (7), `shim-panel-query` (7), `shim-oninstalled` (4), `shim-html-inject` (4), `shim-enums` (3), `shim-sw-scope` (2), `shim-backend-origin` (2), `shim-debug` (2), `oauth-bridge` (13), `frame-grants` (4) | The generated shim, run in `node:vm` against a fake `browser` |
+| Finding and driving Firefox | `firefox-platform` (9), `firefox-profiles` (8), `firefox-install` (8), `firefox-locate` (5), `firefox-cityhash` (3), `firefox-extensions-json` (2), `firefox-launch` (1), `firefox-rdp` (6), `native-hosts` (6) | Fixture files under a fake home; a fake devtools server; a shell script standing in for Firefox |
+| `--logs` | `storage-read-debug-log` (9), `storage-snappy` (5), `storage-structured-clone` (5), `storage-idb-key` (2) | Files captured from a headless Firefox 158 |
+| AMO | `amo-sign` (20), `addon-id-derive` (5), `amo-credentials` (3), `amo-jwt` (2) | `amo-sign` talks to a fake AMO on a local HTTP server; no test reaches the real AMO |
+| CLI | `cli-convert` (6), `cli-analyze` (4), `cli-config` (4), `cli-route` (4), `cli-profile-commands` (4), `cli-temporary-install` (4) | `dist/cli.js` in a child process; `cli-route` calls `chooseRoute` directly |
+| Real Firefox | `firefox-bidi` (3), `firefox-debugger` (1), `firefox-framed-site` (1), `firefox-sidebar-tab` (1) | Headless Firefox on a throwaway profile |
+
+The counts are the `test(...)` calls in each file. The [[Firefox Quirks]] page names the test behind each workaround.
+
+---
+
+## The helpers
+
+Four files in `test/` aren't tests themselves.
+
+**`test/shim-sandbox.js`** runs the generated shim in a `node:vm` context that looks like a Firefox extension context. `buildShim(config, files)` calls the real `writeShim` with a shim config and optional staged files and returns the source. `fakeBrowser()` builds a `browser` namespace whose `runtime.lastError` is a getter like Firefox's, with `makeEvent`, `makeStorageArea` and `makeLocalStorage` (pass the same instance twice to simulate a restart). `runInContext(source, { browser, href, globals })` picks the kind of context from `href`: the default is the generated background page, another `moz-extension:` URL is an extension page, and an `http(s)` URL is a content script, where passing your own `window` in `globals` stands in for the Xray. This is how a shim fix gets proved before anyone loads Firefox.
+
+**`test/cli-helpers.js`** runs the built CLI in a child process. It strips `LAVADUCT_AMO_*` and `WEB_EXT_API_*` from the environment, so a developer's own AMO credentials never reach AMO from a test, and points `LAVADUCT_STATE_DIR` and `LAVADUCT_CACHE_DIR` at a temp folder. Passing `home` makes profile discovery read that folder instead of the real Firefox profiles. `sampleExtension()` is a small MV3 extension with a classic worker that imports a library, a side panel, a content script and two permissions Firefox handles differently. `runCliAsync` keeps the event loop free for tests that serve pages to Firefox while the CLI runs.
+
+**`test/firefox-fixtures.js`** has `withFakeHome(fn)`, which points `HOME`, `USERPROFILE` and `APPDATA` at a temp folder with an empty profile root and a fake install, and clears `XDG_CONFIG_HOME` and `MOZ_LEGACY_HOME`, then restores everything afterwards.
+
+**`test/firefox-devtools.js`** has `startPrivilegedFirefox(install, profile)`. It starts a headless Firefox with its devtools server, connects, and returns `chrome(js)`, which evaluates `js` in Firefox's parent process and resolves with the result, plus `installAddon(dir)` and `close()`. That's how a test reaches Firefox's own UI (the sidebar, the selected tab), which neither add-on APIs nor WebDriver BiDi can. It also closes the onboarding dialog a new profile shows, which otherwise blocks tab switching.
+
+**`test/fixtures/storage/`** is a profile captured from a headless Firefox 158 with three temporary add-ons: a `prefs.js` with their UUIDs, and their `storage.local` databases, one with a value large enough to live in the `.files` folder, one with its newest rows only in the `-wal`. `types.clone`, `types.snappy` and `types.framed` are the decoder fixtures. The captured `prefs.js` sets `extensions.webextensions.keepStorageOnUninstall` and `keepUuidOnUninstall`, which lavaduct itself never sets.
+
+---
+
+## Tests that need a real Firefox
+
+These find a Firefox with the same code the CLI uses, `selectFirefox(findFirefoxInstalls())` (release if installed, otherwise the first install found), and skip with "no Firefox install found" when there's none. They run Firefox headless on throwaway profiles, never on yours, and take minutes, with per-test timeouts of three to four minutes.
+
+| File | Tests | What it does in Firefox | Extra skips |
+|---|---|---|---|
+| `cli-temporary-install` | 4 | `--install --headless`; temporary installs over the devtools server, checking pages and content scripts see `navigator.webdriver` false and that a second install joins the first Firefox; restarting a Firefox left under WebDriver; `--no-firefox-restart` | The WebDriver-restart test skips on Windows (taskkill can't close a windowless Firefox) |
+| `firefox-bidi` | 3 | A BiDi session installs and uninstalls an add-on; a quit frees the profile; an `.xpi` isn't handed to another install's profile | Two skip on Windows |
+| `firefox-debugger` | 1 | A converted extension drives a local page through the emulated `chrome.debugger` | |
+| `firefox-framed-site` | 1 | A site framed in the add-on's page reaches it, gets an answer built from Chrome's enums, and hands its parent a port | |
+| `firefox-sidebar-tab` | 1 | The sidebar's page keeps the tab its panel belongs to, opened from the toolbar, from Firefox's menu and after tab switches (through `startPrivilegedFirefox`) | |
+| `cli-profile-commands` | 1 of 4 | "--uninstall of an add-on the profile doesn't have fails before starting Firefox" needs an install to resolve, though it never launches it | |
+
+`firefox-debugger` and `firefox-framed-site` share a pattern that's easy to reuse: the probe extension writes its own observations into `storage.local` under `__viaduct_debug_log__`, as `{ t, ctx, msg }` entries, and the test polls them with `readDebugLog` from the profile while Firefox runs. `cli-temporary-install` reports over HTTP to a local server instead.
+
+Other tests skip for reasons of their own:
+
+- **macOS only, needs `/Applications/Firefox.app`:** `firefox-locate` "the local release Firefox requires signing", `zip-read` "reads AppConstants out of Firefox's omni.ja", `firefox-cityhash` "installHash matches this Mac's installs.ini".
+- **POSIX only:** three `firefox-platform` Linux tests (symlinks and `PATH` lookup), `firefox-rdp`'s Unix-socket test, and `firefox-launch` (a shell script plays Firefox).
+- **The maintainer's corpus:** `input-extract` extracts `dark reader.crx` and `Lighthouse.zip` from a hardcoded path on the maintainer's machine (`/Users/magicelk235/Desktop/Projects/aqueduct/test extensions`) and skips with "corpus not present" everywhere else.
+
+---
+
+## CI
+
+`.github/workflows/test.yml` runs on every push to `main` and every pull request, on `macos-latest`, `windows-latest` and `ubuntu-latest` with `fail-fast: false`. It installs Node 22 and Firefox Nightly (`browser-actions/setup-firefox`, `latest-nightly`), then runs `npm ci`, `npm run typecheck` and `npm test`. A skipped test passes CI. The job sets no `timeout-minutes`.
+
+`.github/workflows/publish.yml` runs when a GitHub release is published. On `macos-latest` it updates npm (trusted publishing needs a recent one), runs `npm ci` and `npm test`, then `npm publish --provenance --access public`, authenticated through OIDC (`id-token: write`) rather than a stored token. Both workflows came in `f9b5a22`.
+
+**State at v0.1.0.** The *Test* run for the tagged commit `7b8cd0c` passed on macOS and failed elsewhere. Linux (Nightly 162) failed 2 of 342 tests: `firefox-debugger` ("the extension finished: {}") and `firefox-framed-site`. Those two are the only tests that read their results from the running Firefox's profile with `readDebugLog`; the other Firefox tests, which check their results over HTTP, through the devtools server or through BiDi itself, pass there. The Linux log also shows Firefox's sandbox failing to create a user namespace (`CanCreateUserNamespace() unshare(CLONE_NEWPID): EPERM`). The cause hasn't been diagnosed. Windows failed the same two tests plus two more, then hung until GitHub's six-hour job limit:
+
+- "with --no-firefox-restart, a temporary install leaves alone a Firefox that has the profile open without remote debugging" failed in its cleanup hook with `EBUSY` on the profile's `cert9.db`, because Firefox still held the profile when the temp folder was removed.
+- "Linux: each kind of install reads its own profile root" compares paths built with `path.join`, which uses backslashes on Windows. Unlike the other Linux tests in that file it has no POSIX-only skip.
+- The log stops after the last `firefox-rdp` test. The next file in order is `firefox-sidebar-tab`, the one test that drives Firefox's UI through `startPrivilegedFirefox`.
+
+The release's *Publish to npm* run was cancelled; see [[Release History]].
+
+**A flaky test.** "the sidebar's page keeps the tab its panel belongs to, wherever Firefox opens it" failed once in a full local run and passed on its own and in later full runs. It looks like timing under load; nobody has fixed it.
+
+**Where `docs/design.md` is ahead of the suite.** Its Testing section says the integration tests install through the unsigned and temporary routes, and that an opt-in AMO test signs a fixture when `AMO_TEST_KEY` and `AMO_TEST_SECRET` are set. Neither exists. Only the temporary route is installed into a real Firefox; the unsigned route is exercised as far as `--sign unsigned --no-launch` (`cli-convert`), and AMO only against the fake server in `amo-sign`. The design's source layout also names `scripts/gen-compat.ts`; the file is `scripts/gen-compat.mjs`.
+
+---
+
+## Writing a test
+
+Follow the files around it:
+
+- `import { test } from "node:test"` and `import assert from "node:assert/strict"`, importing the code under test from `../dist/`.
+- Temp folders with cleanup: `tempDir(t)` from `cli-helpers.js`, or `mkdtempSync` plus `t.after(() => rmSync(...))`.
+- Never touch the real user's state. Use `withFakeHome` for anything that reads profiles, and `runCli(..., { state, home })` or `LAVADUCT_STATE_DIR` and `LAVADUCT_CACHE_DIR` for anything that writes state. Native host manifests can be redirected with `LAVADUCT_NATIVE_HOSTS_DIR`.
+- A test that needs Firefox, an OS or a local file takes a `skip` option whose value is the reason string, so the output says why it didn't run.
+- Test names are sentences about behavior ("a 429 is waited out for Retry-After and the request retried"). Where a Firefox behavior or a real extension made the test necessary, a comment above it says which.
+
+A behavior that only real Firefox shows gets a live test shaped like `firefox-debugger.test.js`: write a small extension into a temp folder, convert it with `convert()` from `dist/convert.js`, start a headless Firefox on a fresh profile (`BidiSession.start` or `startPrivilegedFirefox`), load the staged folder, have the extension write what it saw to `storage.local` under `__viaduct_debug_log__`, poll it with `readDebugLog`, and close Firefox in a `finally`.
+
+---
+
+## Debugging a converted add-on
+
+### Start with the report
+
+`lavaduct <input> --analyze` prints every issue and previews the manifest changes without converting anything. A conversion writes the same findings to `CONVERSION_REPORT.md` in the output folder. Issues tagged `[auto-fixed]` are handled by the conversion and `[shimmed]` by the shim; a warning without either tag is something nobody handles. Many failures are already described there, so read it before anything else. See [[Analyzer]].
+
+### Build with `--debug`
+
+`--debug` builds the shim with its tracing on and splices in a ring buffer (`src/runtime/debug-ring.js`) that persists the trace to the add-on's `storage.local` under `__viaduct_debug_log__`. A release build carries no trace of it: the ring is only spliced in for `--debug`, and the shim's `dbg()` calls do nothing. `--debug` and `--no-shim` contradict each other, and the CLI refuses the pair.
+
+Each entry is `{ t, ctx, msg }`: an epoch-millisecond time, the context (`background` for the generated background page or the manifest's `background.page`, `page` for other extension pages, `content` for content scripts), and the text. The ring keeps the last 2000 entries and batches writes behind a one-second timer so logging can't hammer storage. Besides the shim's own traces (which also go to `console.log` with a `[compat-shim]` prefix), it records:
+
+- uncaught errors, as `[uncaught] <message> @<file>:<line>:<col>`, and unhandled rejections, as `[unhandled rejection] <reason>`. An uncaught error in a background script stops it registering its listeners, and this is often the only place it shows.
+- everything the extension itself sends to `console.error` and `console.warn`, as `[console.error] ...` and `[console.warn] ...`.
+- the page bridge's diagnostics, which turn on in a `--debug` build.
+- every part of the shim that failed to install (`dbg("sidePanel shim failed:", ...)`), and every runtime DNR rule the rule filter left out.
+
+A `--debug` build logs URLs and state a shipped add-on shouldn't. Convert again without the flag before you hand the `.xpi` to anyone.
+
+### Read the log back
+
+```bash
+lavaduct --logs <name or ID>                       # the selected Firefox's default profile
+lavaduct --logs <add-on ID> --profile lavaduct     # an add-on loaded with --sign temporary
+lavaduct --logs <add-on ID> --profile /path/to/profile
+```
+
+`--logs` reads the database straight from the profile on disk, so Firefox can stay open, and never writes to the profile: it copies the database and its `-wal` file to a temp folder and reads the copy. It prints one line per entry, `<ISO time> [<context>] <message>`. The details of how it finds and decodes the data are in [[Firefox Quirks]] section O.
+
+Things that trip people up:
+
+- `--logs` defaults to the selected Firefox's default profile, like `--uninstall`. The temporary route installs into its own `lavaduct` profile, so pass `--profile lavaduct` for an add-on loaded that way.
+- Names are looked up in the profile's `extensions.json`, which never lists temporary add-ons, so pass the add-on ID. A temporary install prints it ("Loaded <id> temporarily"), and it's in `browser_specific_settings.gecko.id` of the output's `staged_extension/manifest.json`; a derived ID looks like `<chromeId>.<salt>@lavaduct`.
+- "has no internal UUID" means Firefox hasn't saved its prefs since the add-on first stored something. The UUID comes from `prefs.js`, which Firefox writes shortly afterwards; wait a moment and try again.
+- "has no storage.local data" or "has no debug log" means the add-on hasn't logged anything yet, or wasn't built with `--debug`.
+- Firefox removes a temporary add-on when it quits, and the add-on's storage goes with it unless the profile keeps uninstalled add-ons' storage. Read the log while that Firefox is still running.
+
+From any console that belongs to the add-on (its background, a popup, the sidebar), the same log is one call away:
+
+```js
+browser.storage.local.get("__viaduct_debug_log__").then((r) =>
+  console.log((r.__viaduct_debug_log__ || []).map((e) => `${new Date(e.t).toISOString()} [${e.ctx}] ${e.msg}`).join("\n")));
+```
+
+### Firefox's own tools
+
+**about:debugging.** Open `about:debugging#/runtime/this-firefox` in the Firefox that has the add-on. It lists temporary and installed add-ons with their ID and internal UUID (the UUID names the add-on's storage folder), shows manifest warnings, and has **Inspect**, which opens devtools on the background page: its console, debugger and storage. **Reload** reloads a temporary add-on from its folder, so after editing files under `staged_extension/` you can reload without converting again. A rebuilt shim, of course, needs a new conversion.
+
+**Consoles.** Content-script errors appear in the web page's own console. The Browser Console (Ctrl+Shift+J, Cmd+Shift+J on macOS) collects errors from every context, the add-on's included. A popup closes, and takes its devtools with it, as soon as it loses focus; opening the popup's page (`moz-extension://<uuid>/popup.html`) in a tab keeps it open, with the caveat that its "active tab" is then itself.
+
+**The robot icon.** A Firefox the temporary route started shows a striped address bar with a robot icon while its devtools server listens. That's expected, and web pages can't see it.
+
+### Driving Firefox from a script
+
+The devtools client lavaduct uses for temporary installs is exported, with type declarations, so other code can drive Firefox through it (`e40b4fd`). `RdpSession.attach(profile)` connects to a Firefox lavaduct started on that profile, using the address recorded in `<profile>/lavaduct-debugger.json`; `RdpSession.start(install, profile, { headless })` starts one. `request(actor, type, params)` sends a packet and waits for the reply, and `watchEvents(type)` with `takeEvent(type, match)` catch events whether they arrive before or after the reply that announces them. See `src/firefox/rdp.ts` (`e070759`, `e40b4fd`).
+
+To read the background page's console, list the add-ons from the root actor, get the add-on's descriptor's watcher, and watch `frame` targets: the generated background page is one of them, with a console actor. In Firefox 159 an add-on descriptor has `getWatcher` but no `getTarget`. For anything in Firefox's own UI, `startPrivilegedFirefox` in `test/firefox-devtools.js` shows how to evaluate in the parent process (`getProcess` with id 0, then the console actor's `evaluateJSAsync`).
+
+Mind the profile. Whatever connects to the devtools server controls that Firefox completely, which is why the temporary route keeps it in the dedicated `lavaduct` profile by default. And `installTemporaryAddon` needs an absolute path; a relative one fails with `NS_ERROR_FILE_UNRECOGNIZED_PATH`.
+
+### Prove a shim fix outside Firefox first
+
+Reproduce the failing call in `node:vm` with `test/shim-sandbox.js`: give `fakeBrowser()` the Firefox behavior you're working around (a method that rejects the way Firefox does, an enum that's missing, a `lastError` getter), run the built shim with `runInContext`, and assert on what the extension's code sees. Most `shim-*.test.js` files are built this way. Then confirm in a real Firefox with a `--debug` build, and add a live test if the behavior can't be faked.
+
+### Pitfalls seen while debugging
+
+- A popup opened as a tab acts on itself: its "active tab" is its own tab, so host-permission errors and "Receiving end does not exist" from a popup opened that way say nothing about the add-on.
+- A new profile's first window shows an onboarding dialog, and tab switches don't take effect until it's closed.
+- Firefox suspends an idle event page after about 30 seconds, so a background that looked fine can be gone when the next message arrives. about:debugging shows whether the background script is running.
+- WebDriver BiDi allows one session at a time. A second session on the same Firefox is refused, and closing the socket doesn't end the first.
+- Pages in a Firefox started with `--remote-debugging-port` see `navigator.webdriver` as true, and sign-in pages may refuse them. Reproduce sign-in problems through the devtools server, which is what `--sign temporary` uses.
+- A temporary add-on loads from the output folder, so keep that folder while Firefox runs. The add-on disappears when Firefox quits.
+- `--install` writes to a real profile, the real state folder and, for add-ons that talk to native apps, the real native host manifests. When experimenting, use a scratch profile with `--profile`, pass `--no-native-hosts`, or point `LAVADUCT_STATE_DIR` somewhere else.
+
+---
+
+### See also
+
+- [[Firefox Quirks]], for the Firefox behavior behind each test
+- [[Runtime Shim]], for the shim's parts and `--debug` gate
+- [[Install and Profiles]], for the temporary route and the devtools server
+- [[CLI Reference]], for `--debug`, `--logs`, `--list` and `--profile`
+- [[Tested Extensions]], for what has been run in Firefox
