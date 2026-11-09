@@ -109,6 +109,8 @@ Other tests skip for reasons of their own:
 
 `.github/workflows/publish.yml` runs when a GitHub release is published. On `macos-latest` it updates npm (trusted publishing needs a recent one), runs `npm ci` and `npm test`, then `npm publish --provenance --access public`, authenticated through OIDC (`id-token: write`) rather than a stored token. Both workflows came in `f9b5a22`.
 
+For that to work, the package's settings on npmjs.com list a trusted publisher: GitHub Actions, `magicelk235/Lavaduct`, workflow `publish.yml`, no environment, with **Allow npm publish** checked. Without the publisher npm refuses the upload with `E404 … could not be found or you do not have permission`. Without **Allow npm publish** the trusted publisher may only run `npm stage publish`, which leaves each version waiting for approval on npmjs.com. The publisher was added on 2026-11-09 for v0.1.1.
+
 **What failed at v0.1.0.** The *Test* run for the tagged commit `7b8cd0c` passed on macOS, failed on Linux, and hung on Windows until GitHub's six-hour limit. There were five separate causes:
 
 - Linux ran the live tests on Nightly 162. Since Firefox 162 (bug 2061903) a structured clone's header carries the format version, and the decoder refused every value Nightly wrote with "invalid scope (589827)". `firefox-debugger` and `firefox-framed-site` read their results back with `readDebugLog`, so both waited a minute and found nothing. Fixed in `c48ff2e`; see [[Firefox Quirks]] O4.
@@ -117,7 +119,7 @@ Other tests skip for reasons of their own:
 - "with --no-firefox-restart, a temporary install leaves alone a Firefox that has the profile open without remote debugging" killed the Firefox it had started and removed the profile right away. On Windows that process is the launcher, which takes the browser down through a job object when it dies, and the browser still held `cert9.db` when the folder was removed (`126bd63`).
 - "Linux: each kind of install reads its own profile root" spelled one expected path with forward slashes, while `linuxProfileRoot` uses `path.join`, which gives backslashes on Windows (`a4dfb3b`).
 
-The release's *Publish to npm* run was cancelled; see [[Release History]].
+The release's *Publish to npm* run was cancelled, and 0.1.0 was published by hand; see [[Release History]].
 
 **The sidebar test's tab switch.** The sidebar page pins its tab's panel for the window only after two lookups, the window's active tab and then that tab's record in `storage.session`. A tab switch before the pin still shows Firefox's default page, which asks for a panel for the new tab (see [[Firefox Quirks]] G5). The test used to switch as soon as the page's URL changed. It lost that race once in a while locally, and on every Linux and macOS CI run once the fixes above were in, probably because the other live tests then ran their full workload alongside it. It now waits for Firefox's `sidebarAction` to report the window's panel before switching (`3482e01`). Delaying the pin by 800 ms in a built shim reproduces the old failure.
 

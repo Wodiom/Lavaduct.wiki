@@ -1,6 +1,6 @@
 # Release History
 
-lavaduct ships to npm as [`@magicelk235/lavaduct`](https://www.npmjs.com/package/@magicelk235/lavaduct) from git tags on [magicelk235/Lavaduct](https://github.com/magicelk235/Lavaduct). There has been one release. This page maps it to the commits that went into it, newest release first, with the short hash after each line.
+lavaduct ships to npm as [`@magicelk235/lavaduct`](https://www.npmjs.com/package/@magicelk235/lavaduct) from git tags on [magicelk235/Lavaduct](https://github.com/magicelk235/Lavaduct). This page maps each release to the commits that went into it, newest release first, with the short hash after each line.
 
 See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [[Testing and Debugging]]
 
@@ -8,11 +8,20 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ## Unreleased
 
-Since `v0.1.0` (`7b8cd0c`):
+Nothing yet. `main` is at the `v0.1.1` tag (`5fb6d96`).
+
+---
+
+## v0.1.1, 2026-11-09
+
+A fix for `--logs` with Firefox 162 and later, plus the fixes that got CI passing on Windows and Linux.
 
 - Read structured clones whose header carries the format version, so `--logs` works with Firefox 162 and later (`c48ff2e`). See [[Firefox Quirks]] O4.
 - Check out every file with LF line endings, so the shim's splices work in a Windows checkout (`c772cab`).
 - Fixed the tests that failed or hung on the Windows and Linux CI runners (`126bd63`, `a4dfb3b`, `bc8064b`, `3482e01`), and stopped a stuck CI job after 30 minutes (`d7a8966`). See [[Testing and Debugging]].
+- Bumped the version (`5fb6d96`).
+
+This was the first release published by `publish.yml`. Its first attempt failed with `E404` because the package had no trusted publisher on npm yet. After one was added (GitHub Actions, `magicelk235/Lavaduct`, `publish.yml`, no environment, `npm publish` allowed), the failed job was rerun and published 0.1.1 with a provenance attestation.
 
 ---
 

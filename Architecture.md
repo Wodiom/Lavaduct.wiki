@@ -212,7 +212,7 @@ Other scripts:
 | `gen-compat` | `node scripts/gen-compat.mjs` | Regenerate after updating `@mdn/browser-compat-data`, and review the diff. Its output depends only on its inputs. |
 | `prepare`, `prepublishOnly` | `npm run build` | |
 
-Publishing happens only in CI: a published GitHub Release runs `publish.yml`, which runs `npm test` and `npm publish --provenance` through npm's OIDC trusted publishing.
+Publishing happens only in CI: a published GitHub Release runs `publish.yml`, which runs `npm test` and `npm publish --provenance` through npm's OIDC trusted publishing. The trusted publisher it relies on is configured on npmjs.com; see [[Testing and Debugging#ci]].
 
 ## How viaduct runs lavaduct
 
