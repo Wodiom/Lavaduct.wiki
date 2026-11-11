@@ -7,7 +7,7 @@ npm install -g @magicelk235/lavaduct
 lavaduct <input> [options]
 ```
 
-- **Package:** [`@magicelk235/lavaduct`](https://www.npmjs.com/package/@magicelk235/lavaduct) · **Version:** 0.1.0 · **License:** PolyForm Shield 1.0.0
+- **Package:** [`@magicelk235/lavaduct`](https://www.npmjs.com/package/@magicelk235/lavaduct) · **Version:** 0.1.2 · **License:** PolyForm Shield 1.0.0
 - **Platform:** macOS, Windows, Linux · **Runtime:** Node.js 22.13+ · no runtime dependencies
 - **Repo:** [magicelk235/Lavaduct](https://github.com/magicelk235/Lavaduct)
 

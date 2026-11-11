@@ -160,7 +160,7 @@ AMO has two channels. Listed add-ons appear publicly on addons.mozilla.org, need
 | `addon-id-salt.json` | state | The per-user salt in derived IDs. Must not change. |
 | `amo-versions.json` | state | Every version submitted, per add-on ID. Kept when the add-on is uninstalled, because AMO never forgets a version. |
 | `amo-pending.json` | state | Submissions accepted but not yet signed |
-| `amo-state.lock` | state | A directory held while `amo-versions.json` or `amo-pending.json` is rewritten, so runs signing at the same time don't overwrite each other's records. A waiting run polls every 10 ms, and a lock older than 10 s is taken as left by a run that died and is removed (`8c5b600`). |
+| `amo-state.lock` | state | A directory held while `amo-versions.json` or `amo-pending.json` is rewritten, so runs signing at the same time don't overwrite each other's records. A waiting run polls every 10 ms, and a lock older than 10 s is taken as left by a run that died and is removed (`8c5b600`). Every state file is written to a temp file and renamed into place; on Windows, which refuses a rename onto a file another run is replacing at that moment, the rename is retried for up to two seconds. |
 | `amo-notice-shown.json` | state | When the policy notice was shown |
 | `amo-signed/<id>/<sha256>.xpi`, `.json` | cache | Signed files and the version AMO signed them as |
 

@@ -8,7 +8,13 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ## Unreleased
 
-Not released yet. A bug hunt on 2026-11-11 split the source into nine slices, each searched on its own `hunt/*` branch in a git worktree and merged back with `--no-ff`, plus a round converting 18 Chrome Web Store extensions in headless Firefox 159.0.1 whose findings were fixed on the same branches. Every fix has its own regression test, checked to fail without it.
+Nothing yet. `main` is at the `v0.1.2` tag.
+
+---
+
+## v0.1.2, 2026-11-11
+
+A bug hunt on 2026-11-11 split the source into nine slices, each searched on its own `hunt/*` branch in a git worktree and merged back with `--no-ff`, plus a round converting 18 Chrome Web Store extensions in headless Firefox 159.0.1 whose findings were fixed on the same branches. Every fix has its own regression test, checked to fail without it. CI then caught a Windows-only crash: concurrent runs renaming onto the same state file got `EPERM`, now retried (`da089b4`); and a test that relies on `HOME` was skipped on Windows (`279a6c2`).
 
 ### Converting
 
