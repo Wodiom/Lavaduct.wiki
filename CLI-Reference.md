@@ -42,14 +42,14 @@ Booleans default to off unless the table says otherwise.
 
 | Flag | Alias | Argument | Default | Description |
 |---|---|---|---|---|
-| `--output` | `-o` | `<dir>` | `./<Name>_Firefox` | Output directory, holding `<Name>.xpi`, `staged_extension/` and `CONVERSION_REPORT.md`. `<Name>` is the extension's localized name with everything except letters, digits, `_` and `-` removed, or `Extension` if nothing is left (`deriveAppName`, `src/convert.ts`). |
+| `--output` | `-o` | `<dir>` | `./<Name>_Firefox` | Output directory, holding `<Name>.xpi`, `staged_extension/` and `CONVERSION_REPORT.md`. `<Name>` is the extension's localized name composed to NFC, with everything except letters, combining marks, digits, `_` and `-` removed, or `Extension` if nothing is left. A name Windows reserves for a device (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`) gets a trailing `_` on every OS (`deriveAppName`, `src/convert.ts`). |
 | `--addon-id` | | `<id>` | derived | The gecko add-on ID. It must pass `isAmoAddonId` (`src/sign/addon-id.ts`): an email-like `name@domain` or a `{UUID}`, at most 80 characters from letters, digits, `.`, `_`, `-`. Anything else exits `2` before conversion starts. Without the flag the ID is `<chromeId>.<salt>@lavaduct`, with the salt created once per user (`1167358`). See [[AMO Signing]]. |
 | `--addon-version` | | `<ver>` | the extension's version, made Firefox-safe | Version written to the manifest. 1 to 4 integers, each at most 9 digits and without leading zeros (`ADDON_VERSION_RE`), else exit `2`. Without it, `toFirefoxVersion` cleans up the extension's own `version`. |
 | `--min-firefox` | | `<ver>` | `153.0` | `browser_specific_settings.gecko.strict_min_version`. 1 to 4 dot-separated numbers (`MIN_FIREFOX_RE`), else exit `2`. The default is `DEFAULT_MIN_FIREFOX` in `src/manifest/manifest.ts`, the current ESR. The analyzer also uses it to decide which APIs are too new (`64632d6`). With `--install`, a Firefox older than this value is refused before anything is staged. |
 | `--platforms` | | `desktop` \| `android` \| `all` | `desktop` | `android` and `all` also write `browser_specific_settings.gecko_android`. Any other value exits `2`. `--install` with `android` exits `2`, since lavaduct only installs into desktop Firefox. |
 | `--data-collection` | | `<list>` | not written | Comma-separated values for `gecko.data_collection_permissions.required`: `none`, or any of `authenticationInfo`, `bookmarksInfo`, `browsingActivity`, `financialAndPaymentInfo`, `healthInfo`, `locationInfo`, `personalCommunications`, `personallyIdentifyingInfo`, `searchTerms`, `websiteActivity`, `websiteContent`. `none` can't be combined with others. `technicalAndInteraction` is refused with an explanation, because Firefox only allows it as optional. Bad values exit `2`. lavaduct can't know what a third-party extension collects, so the key is only written when you pass this. |
 | `--zip` | | | off | Also copy the unsigned `.xpi` to `<Name>.zip` in the output directory. The `.xpi` is always written. |
-| `--clean` | | | off | Delete the output directory before staging. Runs after the input/output overlap check. |
+| `--clean` | | | off | Delete the output directory before staging. Runs after the input/output overlap check, and refuses (exit `1`) when the input archive itself lies in the output directory. |
 
 ### Signing and installing
 
@@ -86,8 +86,8 @@ Booleans default to off unless the table says otherwise.
 | `--force` | | off | Convert even with blocking issues. |
 | `--strict` | | off | Warnings block too. `countBlocking(issues, strict)` (`src/analyze/report.ts`) counts `error` issues, plus `warning` ones under `--strict`, leaving out anything `autoFixed`. |
 | `--analyze` | | off | Report only. Prints the issues and previews the manifest changes a conversion would make, taken from a real build on a scratch copy (`analyzeExtension`, `src/convert.ts`). Nothing lands in the output directory; the only file written is `--report`'s, plus the add-on ID salt in the state directory if this is the first run on the machine. See [[Analyzer]]. |
-| `--json` | | off | With `--analyze`, print one JSON object on stdout with the keys `name`, `appName`, `addonId`, `version`, `manifestVersion`, `platforms`, `counts`, `autoFixed`, `shimmed`, `blocking`, `convertible`, `removedPermissions`, `manifestChanges`, `issues`. If the input can't be read, it prints `{"error": …, "convertible": false}` instead of a bare error. Without `--analyze`, or in a batch, it exits `2`. |
-| `--report` | `<file>` | | With `--analyze`, also write the report to `<file>`: the JSON when `--json` is set, else Markdown. Without `--analyze`, or in a batch, it exits `2`. A write failure only warns. |
+| `--json` | | off | With `--analyze`, print one JSON object on stdout with the keys `name`, `appName`, `addonId`, `version`, `manifestVersion`, `platforms`, `counts`, `autoFixed`, `shimmed`, `blocking`, `convertible`, `removedPermissions`, `manifestChanges`, `issues`. If the input is missing, won't download or can't be read, it prints `{"error": …, "convertible": false}` instead of a bare error. Without `--analyze`, or in a batch, it exits `2`. |
+| `--report` | `<file>` | | With `--analyze`, also write the report to `<file>`: the JSON when `--json` is set, else Markdown. Without `--analyze`, or in a batch, it exits `2`. A file that can't be written prints `✗ Could not write report …` and the analysis exits `1`. |
 | `--config` | `<file>` | `./lavaduct.config.json` if present | Load defaults from a JSON file. See [Config file](#config-file). |
 
 ### Standalone modes and output
@@ -105,7 +105,7 @@ Booleans default to off unless the table says otherwise.
 
 ## Standalone modes
 
-`main()` checks these in a fixed order: `--version`, `--help`, `--doctor`, `--list`, `--uninstall`, `--logs`. The first one present wins and inputs are ignored. The config file is loaded before any of them, so a broken config file makes even `--version` exit `2`.
+`main()` checks these in a fixed order: `--version`, `--help`, `--doctor`, `--list`, `--uninstall`, `--logs`. The first one present wins and inputs are ignored. `--version` and `--help` are answered before the config file is read, so a broken config file can't stop them; the other modes load it first.
 
 | Mode | What it does | Flags it reads | Exit |
 |---|---|---|---|
@@ -130,7 +130,7 @@ lavaduct reads `./lavaduct.config.json` from the working directory if it exists,
 }
 ```
 
-- Precedence: a flag typed on the command line always wins. `parseArgs` can't tell a default from a typed value, so `applyConfig` scans `argv` for `--key`, `--key=…` and, for `output`, the short `-o` (bare, attached as `-odir`, or grouped as `-qo dir`).
+- Precedence: a flag typed on the command line always wins. `parseArgs` can't tell a default from a typed value, so `applyConfig` scans `argv` for `--key`, `--key=…` and, for `output`, the short `-o` (bare, attached as `-odir`, or grouped as `-qo dir`). A typed flag also drops the config key it contradicts (`CONFIG_OVERRIDDEN_BY`): `--no-native-hosts` drops a config `native-hosts`, `--native-hosts` a config `no-native-hosts`, `--debug` a config `no-shim`, and `--no-shim` a config `debug`.
 - Allowed keys (`CONFIG_KEYS`): `output`, `addon-id`, `addon-version`, `min-firefox`, `platforms`, `data-collection`, `zip`, `clean`, `sign`, `amo-key`, `amo-secret`, `install`, `firefox`, `profile`, `verify`, `no-firefox-restart`, `no-launch`, `native-hosts`, `no-native-hosts`, `no-shim`, `no-oauth-bridge`, `panel-query`, `debug`, `force`, `strict`. One-shot and meta flags (`analyze`, `json`, `report`, `config`, `headless`, `doctor`, `list`, `uninstall`, `logs`, `quiet`, `verbose`, `help`, `version`) aren't accepted and are skipped with a warning like any unknown key.
 - Types are checked. A boolean key needs a real `true`/`false`; the string `"false"` would be truthy in JavaScript and silently switch the flag on, so it is skipped with a warning.
 - `amo-key` and `amo-secret` don't become flags. They rank below both environment variable pairs.
@@ -138,12 +138,10 @@ lavaduct reads `./lavaduct.config.json` from the working directory if it exists,
 - In a batch, config `output`, `addon-id` and `addon-version` are dropped with a note. The same flags typed on the command line fail the run.
 - A missing explicit `--config` file, unparseable JSON, or a value that isn't an object exits `2`.
 
-> Known issue: precedence is per key. A config with `"native-hosts": true` plus `--no-native-hosts` on the command line (or the reverse) exits `2` with "contradict each other", because the config value isn't dropped when the opposite flag is typed. The same applies to a config `"no-shim": true` with `--debug`.
-
 <a id="batch-mode"></a>
 ## Batch mode
 
-Several positionals convert one after another, each into its own `./<Name>_Firefox`. These are refused for a batch with exit `2`:
+Several positionals convert one after another, each into its own `./<Name>_Firefox`. Two inputs whose names strip to the same folder don't overwrite each other: the later one moves to `./<Name>_Firefox_2`, `_3` and so on, with a `!` note. These are refused for a batch with exit `2`:
 
 - `--output` (one directory can't hold several add-ons)
 - `--report` (names one file)
@@ -178,7 +176,7 @@ Every run that converts or analyzes prints a `lavaduct <version>` line first (hi
 | Code | Meaning |
 |---|---|
 | `0` | Everything requested worked: conversion (and signing/install), an analysis with no blocking issues, or a standalone mode that succeeded. |
-| `1` | Runtime failure or blocking result. The input is missing, won't download or won't extract. Blocking issues without `--force`. `--analyze` found blocking issues. Route planning failed (no Firefox, Firefox older than `--min-firefox`, `unsigned` on a build that requires signing, temporary route with `--no-launch`). AMO is still signing, or rejected the add-on. The install failed or `--verify` timed out. `--doctor` found a problem; `--list`, `--uninstall` or `--logs` failed. In a batch, any input failed. |
+| `1` | Runtime failure or blocking result. The input is missing, won't download or won't extract. Blocking issues without `--force`. `--analyze` found blocking issues, or couldn't write its `--report` file. Route planning failed (no Firefox, Firefox older than `--min-firefox`, `unsigned` on a build that requires signing, temporary route with `--no-launch`). The output would overwrite the input (see [[Conversion Pipeline#6-output-directory-and-overlap-guard]]). AMO is still signing, or rejected the add-on. The install failed or `--verify` timed out. `--doctor` found a problem; `--list`, `--uninstall` or `--logs` failed. In a batch, any input failed. |
 | `2` | Usage error. An unknown flag or missing flag value (help is printed), no `<input>`, an invalid `--platforms`, `--sign`, `--addon-id`, `--min-firefox`, `--addon-version` or `--data-collection` value. Illegal combinations: `--install` with `--platforms android`; `--verify`, `--headless` without `--install`; `--headless` with `--sign amo`/`unsigned`; `--debug` with `--no-shim`; both host flags; `--json`/`--report` without `--analyze`. Half-set AMO credentials, `--sign amo` without credentials, batch-only refusals, config file errors, an empty `--uninstall`/`--logs` name. |
 | `130` | Interrupted by SIGINT or SIGTERM. The scratch directories are removed first. |
 

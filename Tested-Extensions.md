@@ -11,6 +11,7 @@ None of this is a promise. A new version of the extension, or of Firefox, can ch
 - [How to read a status](#how-to-read-a-status)
 - [Claude in Chrome](#claude-in-chrome)
 - [The 46-extension round, October 2026](#the-46-extension-round-october-2026)
+- [The 18-extension round, November 2026](#the-18-extension-round-november-2026)
 - [Analyzed or unpacked, not run](#analyzed-or-unpacked-not-run)
 - [Couldn't be downloaded](#couldnt-be-downloaded)
 - [What hasn't been tested](#what-hasnt-been-tested)
@@ -119,6 +120,35 @@ Keep these in mind when reading the rows:
 
 ---
 
+## The 18-extension round, November 2026
+
+Part of the 2026-11-11 bug hunt. Eighteen Chrome Web Store extensions, picked to cover features the October round didn't (an offscreen document, a side panel, a DNR-heavy blocker, sandbox pages, ES-module workers, native messaging, identity, wasm), were converted with `--debug` and loaded temporarily over the devtools server into a fresh headless release Firefox 159.0.1 on macOS, one throwaway profile each. The run opened each add-on's popup, options, sidebar and override pages as tabs, opened the real sidebar, loaded a Wikipedia article, collected every console error naming the add-on, and read the `--debug` log back with `--logs` while Firefox ran. The same caveats as October apply: popups were opened as tabs, nothing behind a login was exercised, and no keystrokes, context-menu clicks or devtools panels were driven.
+
+The first pass ran v0.1.1 and found seven lavaduct bugs. They were fixed on the hunt's branches (see [[Release History]], Unreleased), and the affected extensions were converted and run again from the merged `main`. All 18 installed and stayed enabled both times.
+
+| Extension | Version | Status | What the round saw | Needed |
+|---|---|---|---|---|
+| AdGuard AdBlocker | 5.5.4.57 | **Loads** | Its filtering engine first failed to start ("Cannot be started"); after the fixes it starts, and only its update check's HTTP 400 and an XML warning on the options page remain | `extraHeaders` and `onErrorOccurred`'s spec (`2156217`, `82860d9`) |
+| Angular DevTools | 1.22.1 | **Loads** | Clean; the devtools panel wasn't opened | |
+| Awesome Screen Recorder | 4.4.44 | **Loads** | 15 page errors from a protocol-relative font URL in its own SVG, which fails in Chrome too | |
+| Dashlane | 6.2646.1 | **Open** | Background `ApplicationRequestError: a is not a function` in its legacy framework, before and after the fixes; not traced | |
+| Honey | 19.8.0 | **Loads** | Clean apart from page errors the debug log used to file under its content script | Debug log (`9c9dcdf`) |
+| Immersive Translate | 1.34.4 | **Open** | Every context menu refused: its Firefox branch, picked by user-agent sniffing, passes MV2's `browser_action` context to an MV3 add-on. Not changed | |
+| JSON Formatter | 0.10.2 | **Loads** | Clean | |
+| KeePassXC-Browser | 1.10.4.1 | **Needs a grant** | Can't reach its native app, which wasn't installed (see [[Limitations and FAQ]]) | |
+| LanguageTool | 11.5.0 | **Loads** | ES-module worker runs; one missing i18n key is the extension's own | |
+| Monica | 9.0.24 | **Open** | Mostly 403s while signed out; it builds `chrome-extension://${runtime.id}/…` image URLs, which the analyzer warns about | |
+| Phantom | 26.38.1 | **Loads** | Popup and sidebar redirect to onboarding without a wallet | |
+| Proton Pass | 1.43.0 | **Loads** | Sign-in screen renders | |
+| Read Aloud | 2.28.1 | **Blocked** | `chrome.tts` doesn't exist in Firefox | |
+| Save to Google Drive | 3.0.9 | **Open** | Its options page's `js/rpc.js.compiled` was refused by Firefox; after the fix it runs. `chrome.printerProvider` doesn't exist in Firefox | Script file names (`7bc4f18`) |
+| Sider | 5.35.7 | **Loads** | `eval` probes refused by the MV3 CSP, as in Chrome; the sidebar renders | |
+| Speechify | 14.14.0 | **Loads** | Its offscreen document was never created, and about 2,000 "Receiving end does not exist" rejections filled the debug log. After the fixes the document is created; what remains is Chrome-only APIs (`chrome.system`, `navigator.userAgentData`) | `ContextType.OFFSCREEN_DOCUMENT` (`13ab7b0`), `permissions.contains` (`d809d50`), JSON messages (`39a4079`) |
+| Toggl Track | 4.11.26 | **Loads** | `notifications.onButtonClicked` isn't implemented in Firefox | |
+| Zotero Connector | 5.0.217 | **Loads** | Translator `eval` was refused in its sandbox page, and the page's polyfill threw `chrome is not defined`; after the fixes the sandbox page runs clean | Sandbox CSP (`4ab5141`), `chrome` in sandbox pages (`07b88a6`) |
+
+---
+
 ## Analyzed or unpacked, not run
 
 The maintainer keeps a local corpus of Chrome extension archives, shared with the Safari engine. It isn't in the repository: the README and `docs/design.md` say the large corpus stays local, and `.gitignore` excludes a `test extensions/` folder.
@@ -131,12 +161,13 @@ The maintainer keeps a local corpus of Chrome extension archives, shared with th
 
 ## Couldn't be downloaded
 
-Two of the 48 extensions picked for the October round never arrived from the Web Store:
+Two of the 48 extensions picked for the October round, and two picked in November, never arrived from the Web Store:
 
 | Extension | Web Store ID | What happened |
 |---|---|---|
 | JSON Viewer | `gbmdgpbipfallnflgajpaliibnhdgobh` | The CRX download endpoint answered 204 with no package. lavaduct reports this as the store declining the extension, which happens for delisted, region-blocked or policy-gated extensions |
 | MetaMask | `nkbihfbeogaebaoehlefnkodbbgdhbmn` | `clients2.google.com/service/update2/crx` answered 404 |
+| Perplexity, Pocket | not recorded | The store answered 204 with no package, November round |
 
 See [[Input Handling]] for how downloads work.
 

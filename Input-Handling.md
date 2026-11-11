@@ -16,7 +16,7 @@ The order in which these run, and what happens between them, is on [[Conversion 
 
 ## Where this code came from
 
-The input modules were copied from viaduct-cli, the Safari engine, in `18321aa` and ported to Firefox in `bf53fd0`. The biggest change in the port is extraction: viaduct-cli shells out to `ditto` and `unzip`, which are macOS tools, and lavaduct has to run on Windows and Linux with no runtime dependencies. `bf53fd0` replaced both with the reader and writer in `src/zip/`, built on `node:zlib` (`inflateRawSync`, `deflateRawSync` and `crc32`). `docs/design.md` notes the cost: fixes made to the copied modules in viaduct-cli (CRX parsing, Web Store download) have to be ported by hand.
+The input modules were copied from viaduct-cli, which then held the Safari engine that now lives in aqueduct, in `18321aa` and ported to Firefox in `bf53fd0`. The biggest change in the port is extraction: viaduct-cli shells out to `ditto` and `unzip`, which are macOS tools, and lavaduct has to run on Windows and Linux with no runtime dependencies. `bf53fd0` replaced both with the reader and writer in `src/zip/`, built on `node:zlib` (`inflateRawSync`, `deflateRawSync` and `crc32`). `docs/design.md` notes the cost: fixes made to the copied modules in aqueduct (CRX parsing, Web Store download) have to be ported by hand, and the other way round.
 
 The port also dropped viaduct-cli's `xattr -cr` pass and its post-extraction `assertNoPathEscape()` walk. Nothing in lavaduct code-signs the tree, so extended attributes don't matter, and the zip reader now refuses dangerous entries before writing anything (see [Hardening](#hardening-what-exists)).
 
@@ -105,6 +105,7 @@ The CRX signatures themselves are never verified. lavaduct trusts the archive it
 1. The folder has `manifest.json`: use it.
 2. It has exactly one subfolder (ignoring `__MACOSX` and `.DS_Store`) and that subfolder has a manifest: descend. This is the usual "zip wraps everything in one folder" case.
 3. Exactly one of several subfolders has a manifest: descend. This covers repo-style layouts such as Chrome's native-messaging sample, with `extension/` next to `host/` and a README.
+4. The only subfolder holds no manifest itself: apply rules 1 to 3 inside it, at most two levels down. GitHub's "Download ZIP" wraps a repo in `<repo>-<branch>/`, so a repo-style layout arrives one level deeper than it does as a directory (`4b6bf8e`).
 
 Two or more subfolders with manifests is ambiguous, so the resolver stays put. `loadManifest()` then fails with `No manifest.json found in <dir>` and lists up to twelve of the entries it did find, which usually shows at once that the archive held a source tarball, a saved web page or a nested archive.
 
@@ -118,7 +119,8 @@ How it reads an archive:
 
 - `findEocd()` searches backwards for the end-of-central-directory record over the 64 KiB comment window. It prefers a match whose comment length runs exactly to the end of the file, since the signature bytes can also show up inside a comment.
 - Zip64 is supported: the zip64 locator and end record, and the zip64 extra field (`0x0001`) for sizes and offsets that overflow 32 bits. A 64-bit value above `Number.MAX_SAFE_INTEGER` is an error.
-- Offsets are trusted as written first. Firefox's `omni.ja` keeps its central directory at the very front of the file and says so in the record, and `firefox/appconstants.ts` reads `AppConstants.sys.mjs` out of it with `readZipEntry()`. If the written offset doesn't point at a central directory, the reader assumes bytes were prepended to the archive (a stub or container header), computes the shift from where the directory must end, and applies it to every local header offset.
+- Names without the UTF-8 flag (bit 11) are read as UTF-8 when they are valid UTF-8, else as code page 437, which is what Windows' built-in zipper writes (`6edea6d`).
+- Offsets are trusted as written first. Firefox's `omni.ja` keeps its central directory at the very front of the file and says so in the record, and `firefox/appconstants.ts` reads `AppConstants.sys.mjs` out of it with `readZipEntry()`. If the written offset doesn't point at a central directory, the reader assumes bytes were prepended to the archive (a stub or container header), computes the shift from where the directory must end, and applies it to every local header offset. A zip64 end record whose written offset is wrong is looked for where it must sit, right before its locator, and the central directory always ends at that record (`7e71dc2`).
 - Sizes come from the central directory, not the local header, because entries written with a data descriptor (flag bit 3) have zeros there.
 - Only stored (0) and deflate (8) entries are read. Encrypted entries (flag bit 0) are refused.
 - After inflating, the output length must equal the declared size and the CRC-32 must match, or the entry is reported as corrupt rather than written.
@@ -132,6 +134,7 @@ How it reads an archive:
 | Absolute paths | `safeSegments()` | `/x` and drive-letter names (`C:...`) are refused as zip-slip. Backslashes count as separators. |
 | Parent traversal | `safeSegments()` | Any `..` segment is refused. `.` and empty segments are dropped. |
 | NUL bytes | `safeSegments()` | A name containing `\0` is refused. |
+| File and folder clash | `extractZip()` | A path used both as a file and as a folder (`a` and `a/b.js`) is refused before anything is written, naming both entries (`67aef37`). |
 | Containment | `extractZip()` | The joined target must still start with the extraction root plus a separator. |
 | Symlink entries | `extractZip()` | An entry whose Unix mode (high 16 bits of the external attributes) is `S_IFLNK` is refused, so no link can be planted and followed later. |
 | Inflate cap | `entryData()` | `inflateRawSync` gets `maxOutputLength` equal to the declared size, so a lying header can't inflate past what it claims. |
@@ -145,7 +148,7 @@ None of the following is guarded against, which matters if you feed lavaduct arc
 
 - No limit on total extracted size, per-entry size or entry count. The inflate cap only holds an entry to its declared size, and the declared size can be up to 4 GB (or more with zip64). A small, highly compressed archive that declares honest huge sizes will fill memory and disk.
 - No size limit on local input files. The download cap applies to URLs only; a local `.crx` or `.zip` is read whole into memory.
-- Duplicate names are not detected. When two entries share a name, the later one silently overwrites the earlier file (and `readZipEntry()` returns the last match).
+- Duplicate names are not detected. When two entries share a name, the later one silently overwrites the earlier file (and `readZipEntry()` returns the last match). A name used both as a file and as a folder is caught (see above).
 - Names that differ only in case are not detected. On case-insensitive file systems (macOS and Windows defaults) they collapse into one file.
 - Windows-specific name hazards are not filtered: reserved device names (`CON`, `NUL`), trailing dots and spaces, and `:` inside a name, which NTFS reads as an alternate data stream. Only a leading drive letter is caught.
 - The local header's file name is never compared with the central directory's.
@@ -188,9 +191,11 @@ Checking every segment, not just the basename, is what keeps `_metadata/junk.js`
 
 A kept path is copied even if its name matches an exclusion rule, and an excluded directory is still entered when a kept path lives inside it. Without that, a web-accessible `LICENSE.txt` or a `.map` a page fetches would 404 in Firefox.
 
+The manifest names only entry points, so after copying `stageLoadedAssets()` follows what the staged pages, stylesheets and scripts actually load: `src` and `href` attributes, `url()` and `@import`, `importScripts`, relative `import` specifiers, and string arguments to `getURL` and `Worker`. Any in-package file staging left out is copied back, recursively, so a popup's `<script src="node_modules/jquery/…">` or a worker's `importScripts` into an excluded folder still loads. A relative reference is tried against the referencing file and against the package root. A word in a comment, or a `sourceMappingURL` comment, rescues nothing (`4272f98`).
+
 ### Symlinks
 
-The `cpSync` filter drops every symlink. `cpSync` copies links verbatim, so a link like `evil.txt -> /etc/hosts` would ship as a dangling absolute link that leaks the build machine's layout. An `lstat` failure also excludes the entry rather than aborting the copy.
+The tree is copied from the source folder's realpath, so a symlinked extension folder (`./dist` pointing at `build/out`) stages as a copy of what it points at; `cpSync` would otherwise copy the root itself as a link and fail with `EEXIST` (`a75f720`). The `cpSync` filter drops every symlink inside the tree. `cpSync` copies links verbatim, so a link like `evil.txt -> /etc/hosts` would ship as a dangling absolute link that leaks the build machine's layout. An `lstat` failure also excludes the entry rather than aborting the copy.
 
 Symlinked assets are common in pnpm and monorepo builds, so a second pass handles kept paths only: it resolves the link with `realpathSync` and copies the target's bytes, provided the target is a regular file inside the source tree. The containment check compares against the realpath of the root (`realRoot`), because on macOS temp folders live under `/tmp`, a link to `/private/tmp`, and a plain prefix check would reject every in-tree target. A kept path that escapes, vanishes or fails to copy is returned in the `dropped` list, and `buildAddon()` warns: `Manifest-referenced asset not staged (broken/external symlink or copy error): <path>. It will 404 in Firefox.`
 
@@ -200,12 +205,13 @@ All of the staging logic above came over from viaduct-cli in `18321aa`.
 
 ## Source rewrites
 
-`applySourceRewrites(stageDir, manifest)` runs right after staging and before the shim is written, because the shim carries `chrome-extension://` strings on purpose. Each pass is a literal regex substitution over the staged `.js` and `.mjs` files (`walkScripts()`, which skips `node_modules` and `__MACOSX`), not a parser. `buildAddon()` logs each pass that changed something as `<name> in <n> file(s)`.
+`applySourceRewrites(stageDir, manifest)` runs right after staging and before the shim is written, because the shim carries `chrome-extension://` strings on purpose. Pass 0 renames files; every other pass is a literal regex substitution over the staged `.js` and `.mjs` files (`walkScripts()`, which skips `node_modules` and `__MACOSX`), not a parser. `buildAddon()` logs each pass that changed something as `<name> in <n> file(s)`.
 
-The order matters: the two `runtime.id` passes and the self-page pass have to see `chrome-extension://` before or around the scheme swap.
+The order matters: pass 0 runs first so the others see the new names, and the two `runtime.id` passes and the self-page pass have to see `chrome-extension://` before or around the scheme swap.
 
 | # | Pass | What it changes | Why Firefox needs it | Commit |
 |---|---|---|---|---|
+| 0 | `renameNonJsScripts` | MV3 only. Each file loaded as a script whose name doesn't end in `.js`, `.mjs` or `.jsm` gets a copy named `<name>.js`, and these references are rewritten: the manifest's `content_scripts` js, `background.scripts` and `service_worker`; `<script src>` with no type or a JavaScript or module type (keeping a `?query` or `#fragment`); literal arguments to `importScripts`, `new Worker` and `new SharedWorker`, inside `new URL("…", import.meta.url)` too; relative `import` specifiers other than `.json` and `.css` modules. Scripts found this way are followed in turn. The original is deleted unless its name still appears somewhere. Left alone: `scripting.executeScript({ files })`, which a regex can't tell from `insertCSS({ files })`, paths built at runtime, bare module specifiers, and a script whose `<name>.js` already exists. | Firefox runs a `moz-extension:` file as a script in an MV3 add-on only when its name maps to JavaScript in its MIME table, and refuses anything else ("blocked because the file extension is not allowed"). Save to Google Drive's options page loads `js/rpc.js.compiled`. | `7bc4f18` |
 | 1 | `rewriteRuntimeIdUrlMatchers` | `new RegExp(chrome.runtime.id + "/popup.html")` becomes `new RegExp("/popup.html")`, only when the literal starts with `/`. | In Firefox `runtime.id` is the gecko add-on ID while page URLs carry a per-install UUID, so ports from popups never match (Grammarly hangs on "starting..."). | `18321aa` |
 | 2 | `rewriteExtensionOriginFromRuntimeId` | `` `chrome-extension://${x.runtime.id}` `` and `"chrome-extension://" + x.runtime.id` become `new URL(x.runtime.getURL("/")).origin`. Origin-only literals, plain-dotted `runtime.id` only. | Same mismatch, origin form. MetaMask's popup times out waiting for `BACKGROUND_INITIALIZED`. | `18321aa` |
 | 3 | `rewriteChromeSchemeLiterals` | `chrome-extension:` becomes `moz-extension:`, except before a concrete host (`chrome-extension://<id>` or `${...}`). | Bundles compare sender URLs against their own scheme; every such check is false in Firefox. Concrete-host URLs are often OAuth `redirect_uri`s registered with the provider, so they stay. | `18321aa`, `bf53fd0` |
@@ -213,14 +219,14 @@ The order matters: the two `runtime.id` passes and the self-page pass have to se
 | 5 | `rewriteExtensionIdPlaceholderUrls` | `chrome-extension://__MSG_@@extension_id__/...` gets the `moz-extension:` scheme, in `.js`, `.mjs`, `.css`, `.html` and `.htm`. | Firefox fills in the UUID but keeps the scheme, so every font and image behind such a URL fails (Cloaked lost 18 webfonts). A placeholder host can't be an OAuth redirect. | `18321aa`, `bf53fd0` |
 | 6 | `rewriteBackgroundContextChecks` | `typeof window === "undefined"` tests that return or select a background-ish literal become `true`, in background files only. | Firefox runs the worker as an event page, which has a `window`, so the bundle decides it is a content script (Cloaked's login click is dropped). | `18321aa` |
 | 7 | `rewriteWorkerWindowAlias` | `self.window = self` is removed from background files of a service-worker extension. | `window` is a getter-only accessor in the event page; the assignment throws in strict code and ends the script. | `eeb2c63` |
-| 8 | `guardAncestorOriginsAccess` | `location.ancestorOrigins[0].includes(x)` becomes `(location.ancestorOrigins[0] \|\| "").includes(x)`. | Firefox popups are top-level, so the list is empty and the call throws at module top level (blank Salesforce Inspector Reloaded popup). The match is found from the `[0]` end and walked back, because a receiver-first pattern was quadratic on Floccus's inlined data. | `18321aa` |
+| 8 | `guardAncestorOriginsAccess` | `location.ancestorOrigins[0].includes(x)` becomes `(location.ancestorOrigins[0] \|\| "").includes(x)`. A chain that continues a call or an index (`frames[0].location.ancestorOrigins[0]…`) is left alone, because wrapping from its `.` produced a syntax error (`bd349f7`). | Firefox popups are top-level, so the list is empty and the call throws at module top level (blank Salesforce Inspector Reloaded popup). The match is found from the `[0]` end and walked back, because a receiver-first pattern was quadratic on Floccus's inlined data. | `18321aa` |
 | 9 | `rewriteFunctionGlobalLookups` | `Function("return this")()` becomes `globalThis`. | In a Firefox content script `self` is an Xray, so lodash and webpack fall through to `Function()`, which the content-script CSP refuses (1Password's autofill died on it). | `eeb2c63` |
 
 `bf53fd0` dropped the Safari-only passes viaduct-cli has (`inlineImmutableEnums`, `guardGeckoSettingsAccess`, `idempotentContentScriptGlobals`, `guardContentScriptReruns`, `guardLocaleTailMessage`, `rewriteNativeMessagingCalls`).
 
 README drift: the README says "`chrome-extension://` URLs in the sources become `moz-extension://`". That holds for bare scheme literals and `@@extension_id` URLs. Concrete-host URLs are deliberately left alone (pass 3), and origin and self-page forms become `getURL()` expressions instead (passes 2 and 4).
 
-At the end of the build, `stripDanglingSourcemaps()` removes `//# sourceMappingURL=` comments that point at a local map file that is no longer there (staging drops `.map` unless the manifest references it). Inline `data:` maps and maps that shipped are kept. Firefox's devtools would otherwise report a missing source map on every load.
+At the end of the build, `stripDanglingSourcemaps()` removes `//# sourceMappingURL=` comments that point at a local map file that is no longer there (staging drops `.map` unless the manifest references it). Inline `data:` maps, remote URLs and maps that shipped are kept; a leading `/` resolves against the package root, and a `?query` or `#fragment` is ignored when looking for the file (`a655a31`). Firefox's devtools would otherwise report a missing source map on every load.
 
 The deeper Firefox behaviors behind these passes are on [[Firefox Quirks]].
 
@@ -234,7 +240,7 @@ It does nothing when `manifest.icons` has any entry, or when `action` or `browse
 
 1. `colorFor(appName)` hashes the name to a hue and converts HSL (saturation 0.55, lightness 0.5) to RGB, so the color is stable across runs and visible on light and dark toolbars.
 2. `solidPng()` builds a truecolor PNG by hand: signature, `IHDR` (8-bit, color type 2), an `IDAT` of deflated scanlines, `IEND`, with CRCs from a local CRC-32 table.
-3. Sizes 48, 128, 256 and 512 are written to the staging root as `icon-<size>.png`, overwriting any file of that name.
+3. Sizes 48, 128, 256 and 512 are written to the staging root as `icon-<size>.png`. A name the extension already ships gets `-<n>` appended (`icon-128-2.png`), so a file the popup displays is never overwritten (`731da1a`).
 4. `manifest.icons` is set to the new files, and an existing `action` or `browser_action` gets the same set as `default_icon`.
 
 The function came over from viaduct-cli and was retargeted at Firefox in `bf53fd0`.

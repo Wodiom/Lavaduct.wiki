@@ -79,7 +79,9 @@ See [[Install and Profiles]].
 
 ### 6. Output directory and overlap guard
 
-The output directory is `--output`, or `./<Name>_Firefox` where `<Name>` is the extension name stripped to letters, digits, `_` and `-`. Both paths are resolved through `realpathSync`, and the run stops if the input lives inside the output directory (staging and `--clean` would delete it) or the output is inside the input (a directory can't be copied into itself). Only then does `--clean` delete the output directory, and `mkdirSync` create it.
+The output directory is `--output`, or `./<Name>_Firefox` where `<Name>` is the extension name composed to NFC and stripped to letters, combining marks, digits, `_` and `-` (with `_` appended to a Windows device name like `CON` or `COM1`). In a batch, a default folder an earlier input already used moves to `./<Name>_Firefox_<n>` (`claimedOutputs`).
+
+Both paths go through `realPathOf`, which resolves the nearest existing ancestor with `realpathSync.native` and appends the rest, so a folder that doesn't exist yet still counts when it sits under a symlink (macOS `/tmp`) or is spelled in another case on a case-insensitive disk. The run stops if the input lives inside the output directory (staging and `--clean` would delete it) or the output is inside the input (a directory can't be copied into itself). An archive input is extracted to scratch, so it gets its own check: the run also stops when the archive would be overwritten by `<Name>.xpi` or `<Name>.zip`, lies inside `staged_extension/`, or lies in the output directory under `--clean`. An archive merely sitting in the output directory still converts. Only then does `--clean` delete the output directory, and `mkdirSync` create it.
 
 ### 7. Build the add-on (`buildAddon`)
 
@@ -181,7 +183,7 @@ See [[Install and Profiles]].
 | Unreadable archive or manifest, invalid salt file | thrown from `load()` / `deriveAddonId` | caught in `cli.ts` and printed | `1` |
 | Blocking issues | step 3 | `success: false`, issues printed | `1` (`--force` bypasses) |
 | No Firefox, Firefox too old, impossible forced route, temporary + `--no-launch` | thrown from `planRoute` | caught in `cli.ts` | `1` |
-| Input/output overlap | step 6 | `success: false` | `1` |
+| Input/output overlap, or the output would overwrite or `--clean` away the input archive | step 6 | `success: false` | `1` |
 | AMO pending or rejected | step 12 | `success: false`; the unsigned `.xpi` is already on disk | `1` |
 | AMO unreachable or server error | thrown from `signWithAmo` | caught in `cli.ts` | `1` |
 | Install failed, `--verify` timed out | step 13 | `success: true`, `installFailed: true`; the CLI prints `Done:` and the artifact paths, then exits non-zero | `1` |

@@ -74,16 +74,19 @@ The counts are disjoint: an issue that is both counts as shimmed (`printIssues()
 | Check | Severity | Auto-fixed / shimmed | Why | Commit |
 |---|---|---|---|---|
 | Content-script `matches` or `exclude_matches` pattern Firefox can't parse (`matchPatternError`) | error | | Firefox refuses the whole manifest over one bad pattern. Nothing removes it, so it blocks. | `18321aa`, `5ef7a71` |
+| Chrome's port wildcard (`host:*`) in any pattern list | info | auto-fixed | The transform drops `:*`, since a Firefox pattern without a port matches every port; content scripts no longer block on it, and host permissions keep their access. | `1d3fc44` |
 | Valid pattern with a port (`portIssue`), in content scripts, host permissions or API permissions | warning | | Firefox compares the port as part of the host and never matches. Not removed, so `--strict` blocks on it. | `5ef7a71` |
 | `content_scripts[].world: "MAIN"` below Firefox 128 | warning | | Older releases run it in the isolated world. | `5ef7a71` |
 | Host or optional host permission pattern Firefox can't parse | warning | auto-fixed | Firefox grants nothing through it; the transform removes it. | `5ef7a71` |
 | Permission Firefox doesn't know (`FIREFOX_PERMISSION_SUPPORT` is `null`) | warning, or info when shimmed | auto-fixed; shimmed for `debugger`, `favicon`, `identity.email`, `offscreen`, `sidePanel` | Stripped from the manifest. The fix text comes from `UNSUPPORTED_PERMISSIONS`. | `5ef7a71` |
 | Permission newer than `--min-firefox` | warning | | Older releases ignore it, so the API is missing there. | `5ef7a71` |
-| Install-time permission in `optional_permissions` | warning | auto-fixed | Moved to `permissions`; `permissions.request()` for it throws in Firefox. | `5ef7a71` |
+| Install-time permission in `optional_permissions` | warning | auto-fixed | Moved to `permissions`; `permissions.request()` for it throws in Firefox. For `declarativeNetRequest` the note says Firefox asks for it at install. | `5ef7a71`, `e719c3b` |
 | `userScripts` in `permissions` | warning | auto-fixed | Moved to `optional_permissions`; the API stays unavailable until the user allows it. | `5ef7a71` |
 | Host pattern in `permissions`/`optional_permissions` Firefox can't grant | warning, or info for `chrome://favicon` | auto-fixed; shimmed for favicon | Removed. | `5ef7a71` |
 | Valid host pattern in MV3 `permissions` | warning | | MV3 ignores it there; move it to `host_permissions`. | `5ef7a71` |
 | Key gates (`KEY_GATES`): module background (112), MV3 `host_permissions` granted at install (127), `optional_host_permissions` (128), `sandbox.pages` (154) | warning | | Each only when `--min-firefox` is older. With the default 153, `sandbox` always warns. | `5ef7a71` |
+| `sandbox.pages` without a sandbox CSP | info | auto-fixed | Firefox applies `script-src 'self'` to sandbox pages without one, so Chrome's default sandbox policy is written ([[Manifest Transform]]). | `4ab5141` |
+| `chrome_settings_overrides.search_provider` `search_url` or `suggest_url` that isn't `https` or localhost (a `__MSG_` value is skipped, since Firefox checks the localized one) | error | | Firefox refuses the whole add-on; Chrome accepts `http`. lavaduct can't know whether the server speaks https, so nothing rewrites it. | `6046f96` |
 | `key`, `update_url`, `minimum_chrome_version` present | info | auto-fixed | Removed. | `5ef7a71` |
 | `version` missing | warning | auto-fixed | Packed as `0.0.0` unless `--addon-version`. | `5ef7a71` |
 | `version` not a Firefox version | info (digits and dots only) or warning | auto-fixed | Shows the `toFirefoxVersion()` result. | `5ef7a71` |
@@ -91,15 +94,16 @@ The counts are disjoint: an issue that is both counts as shimmed (`printIssues()
 | `background.service_worker` without `scripts` or `page` | info | auto-fixed | Runs as an event page, which has a DOM and `window`, so worker-detection code may branch differently. | `5ef7a71` |
 | `side_panel` present | info | auto-fixed | Says whether it becomes a sidebar, is replaced by the author's `sidebar_action`, or (no `default_path`) yields none. | `5ef7a71` |
 | `incognito: "split"` | warning | auto-fixed | Firefox would treat it as `not_allowed`; removed. | `5ef7a71` |
-| `use_dynamic_url` in `web_accessible_resources` | info | auto-fixed | Removed. | `5ef7a71` |
+| `use_dynamic_url` in `web_accessible_resources` | info | auto-fixed | Removed; an entry left with neither `matches` nor `extension_ids` is dropped, since Firefox refuses it. | `5ef7a71`, `55bb262` |
 | `web_accessible_resources` matches Firefox refuses | info | auto-fixed | The whole manifest would be refused; the pattern is removed. | `a9d5aeb` |
+| Chrome extension IDs in `web_accessible_resources` `extension_ids` | info | auto-fixed | Firefox refuses an ID that isn't a `{GUID}` or `name@domain`; they are removed, and an entry left matching nothing is dropped. | `405f4d2` |
 | MV3 search engine `favicon_url` is a web address | info | auto-fixed | Same, for Firefox's MV3 schema. | `a9d5aeb` |
 | `author` is an object | info | auto-fixed | Turned into a string. | `a9d5aeb` |
 | `externally_connectable.matches` | info | shimmed | Relayed by the page bridge; `runtime.connect` ports never connect. | `5ef7a71` |
 | `externally_connectable.ids` (other than `*`) | warning | | Those extensions have other IDs in Firefox, and any add-on can message this one. | `5ef7a71` |
 | `nativeMessaging` permission | warning | | Firefox reads host manifests from its own locations and they must name the add-on ID. The fix text points at `--install`/`--native-hosts`. | `5ef7a71`, `3207f90` |
 | Shortcut Firefox would refuse (`analyzeCommands`) | warning | auto-fixed | One per platform chord. The chord is removed, the command kept. | `5ef7a71` |
-| `chrome_url_overrides` other than `newtab` | warning | | Firefox only lets add-ons replace the new tab page. | `5ef7a71` |
+| `chrome_url_overrides` other than `newtab` | warning | auto-fixed | Firefox only lets add-ons replace the new tab page and refuses the whole add-on over the others, so they are removed. | `5ef7a71`, `053f6e1` |
 | No `icons` | info | auto-fixed | Placeholder icons are generated ([[Input Handling]]). | `5ef7a71` |
 
 ## Source checks (`scanExtension`)
@@ -137,7 +141,7 @@ The counts are disjoint: an issue that is both counts as shimmed (`printIssues()
 - Plain keys are found with `indexOf`, and a `chrome.` key also matches `browser.`, since webextension-polyfill code writes `browser.*`. Keys with a `\b` (added where one API name prefixes another, such as `chrome.management.uninstall\b`) are compiled to a regex with the same prefix widening.
 - An entry with `since` is skipped when `--min-firefox` is at least that release (`64632d6`). Without this, every extension using `tabGroups` would warn even when the minimum is already 139 or later.
 - A more specific hit suppresses its namespace: `chrome.identity.getAuthToken` hides a separate `chrome.identity` hit in the same file.
-- Shimmed entries (`chrome.debugger`, `chrome.offscreen`, `chrome.sidePanel`, the identity token APIs) are `info` with `shimmed: true`; missing APIs are warnings; `HAND_NOTES` adds `identity.launchWebAuthFlow` (info), `proxy.settings` (warning) and `OFFSCREEN_DOCUMENT` (warning).
+- Shimmed entries (`chrome.debugger`, `chrome.offscreen`, `chrome.sidePanel`, the identity token APIs) are `info` with `shimmed: true`; missing APIs are warnings; `HAND_NOTES` adds `identity.launchWebAuthFlow` (info), `proxy.settings` (warning) and `OFFSCREEN_DOCUMENT` (info, shimmed). The last matches both the string and `runtime.ContextType.OFFSCREEN_DOCUMENT`, which the shim adds to Firefox's enum (`bcd1f15`, `831c314`).
 
 The scan is substring-based and doesn't parse JavaScript, so it can hit on comments and strings, and a bundle that aliases `chrome` (`const c = chrome; c.tabGroups`) is missed.
 
@@ -209,7 +213,7 @@ The `issues` array is shortened here.
 
 ### Report files
 
-`--report <file>` (only with `--analyze`, single input) writes the JSON payload with `--json`, otherwise the Markdown from `buildReportMarkdown()`. A write failure is a warning, not an error.
+`--report <file>` (only with `--analyze`, single input) writes the JSON payload with `--json`, otherwise the Markdown from `buildReportMarkdown()`. A file that can't be written fails the analysis with `✗ Could not write report …` and exit `1`.
 
 A conversion always writes `CONVERSION_REPORT.md` into the output directory (`writeReportFile()`). The Markdown has a title, a status line that uses the same blocking count (and wording under `--strict`) as the terminal, version, manifest version, platforms and per-severity counts, then "Removed permissions", "Manifest changes", and the grouped issues tagged `_(shimmed, handled at runtime)_` or `_(auto-fixed)_`. When AMO rejects a submission, its validation messages (category `amo-validation`, with AMO's own severities) and errors (category `amo`) are appended and the report is written again ([[AMO Signing]]).
 

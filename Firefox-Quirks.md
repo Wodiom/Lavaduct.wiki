@@ -180,15 +180,15 @@ Chrome ignores a lot of what it doesn't like in a manifest. Firefox validates ag
 
 ### B1. A `chrome-extension://` pattern in `web_accessible_resources`
 
-**Firefox.** A `matches` entry such as `chrome-extension://<id>/*` fails the schema, and Firefox refuses the manifest.
+**Firefox.** A `matches` entry such as `chrome-extension://<id>/*` fails the schema, and Firefox refuses the manifest. So does an `extension_ids` entry that isn't a `{GUID}` or `name@domain` (every Chrome ID), and an entry with neither `matches` nor `extension_ids`, which a Chrome entry carrying only `use_dynamic_url` becomes once that key is removed.
 
 **Symptom.** DeepL wouldn't install in the October round.
 
-**Workaround.** Such patterns are dropped, and an entry left matching nothing goes too, unless it lists `extension_ids`. The add-on's own pages reach its files without being listed.
+**Workaround.** Such patterns and IDs are dropped, and an entry left matching nothing goes too. The add-on's own pages reach its files without being listed.
 
-**Source.** `src/manifest/manifest.ts` `invalidResourceMatches`, `transformManifest`. Commit `a9d5aeb`.
+**Source.** `src/manifest/manifest.ts` `invalidResourceMatches`, `transformManifest`. Commits `a9d5aeb`, `405f4d2`, `55bb262`.
 
-**Tests.** `test/manifest-transform.test.js`: "web_accessible_resources patterns Firefox refuses go, and so does an entry left matching nothing".
+**Tests.** `test/manifest-transform.test.js`: "web_accessible_resources patterns Firefox refuses go, and so does an entry left matching nothing". `test/manifest-war-chrome-extension-ids.test.js`, `test/manifest-war-dynamic-url-only.test.js`.
 
 ### B2. An MV3 search engine's `favicon_url` given as a web address
 
@@ -220,11 +220,11 @@ Chrome ignores a lot of what it doesn't like in a manifest. Firefox validates ag
 
 **Symptom.** The add-on doesn't install, or a host permission silently grants nothing.
 
-**Workaround.** `matchPatternError` checks every pattern. A bad content-script pattern is a blocking error (the run stops unless `--force`); bad host and API-permission patterns are removed.
+**Workaround.** `matchPatternError` checks every pattern. A bad content-script pattern is a blocking error (the run stops unless `--force`); bad host and API-permission patterns are removed. The page bridge copies `externally_connectable.matches` into `content_scripts`, and Chrome parses those with every scheme allowed and a port wildcard (`http://localhost:*/*`), so `bridgedMatches` drops a wildcard port and leaves out any other pattern Firefox refuses, with a note.
 
-**Source.** `src/manifest/manifest.ts` `matchPatternError`, `analyzeManifest`, `transformManifest`. Commit `5ef7a71`.
+**Source.** `src/manifest/manifest.ts` `matchPatternError`, `analyzeManifest`, `transformManifest`; `src/runtime/oauth-bridge.ts` `bridgedMatches`. Commits `5ef7a71`, `4eac6af`.
 
-**Tests.** `test/manifest-analysis.test.js`: "a content-script pattern Firefox can't parse blocks the conversion", "ws:// host permissions are valid in Firefox".
+**Tests.** `test/manifest-analysis.test.js`: "a content-script pattern Firefox can't parse blocks the conversion", "ws:// host permissions are valid in Firefox". `test/oauth-bridge-firefox-match-patterns.test.js`.
 
 ### B5. A `suggested_key` Firefox's shortcut rules reject
 
@@ -262,6 +262,54 @@ Chrome ignores a lot of what it doesn't like in a manifest. Firefox validates ag
 
 **Tests.** `test/manifest-version.test.js` (all six). `test/manifest-analysis.test.js`: "a version Firefox can't sign is reported with its replacement".
 
+### B8. Empty lists Chrome accepts
+
+**Firefox.** Its schema gives some lists `minItems: 1`, so `content_scripts[].exclude_matches: []` and `declarative_net_request.rule_resources: []` refuse the whole manifest ("Array requires at least 1 items"). Chrome accepts both.
+
+**Symptom.** An add-on that wouldn't install over a key that does nothing.
+
+**Workaround.** An empty `exclude_matches` is deleted, and an empty `rule_resources` deletes `declarative_net_request`; the permission alone still gives the API.
+
+**Source.** `src/manifest/manifest.ts` `transformManifest`. Commits `dbf93b5`, `1caf389`.
+
+**Tests.** `test/manifest-empty-exclude-matches.test.js`, `test/dnr-empty-rule-resources.test.js`.
+
+### B9. Only the new tab page can be overridden
+
+**Firefox.** Firefox's schema marks every `chrome_url_overrides` key but `newtab` unsupported, and an unsupported property refuses the whole manifest ("Property "history" is unsupported by Firefox").
+
+**Symptom.** An add-on overriding `history` or `bookmarks` wouldn't install.
+
+**Workaround.** Every other key is removed and reported as auto-fixed.
+
+**Source.** `src/manifest/manifest.ts` `transformManifest`, `analyzeManifest`. Commit `053f6e1`.
+
+**Tests.** `test/manifest-url-overrides-unsupported.test.js`.
+
+### B10. A search engine URL must be https
+
+**Firefox.** `chrome_settings_overrides.search_provider.search_url` and `suggest_url` must be `https` (or localhost), checked on the localized value; an `http` URL refuses the whole add-on. Chrome accepts `http`.
+
+**Symptom.** The add-on doesn't install.
+
+**Workaround.** The analyzer blocks with an error. Nothing rewrites the URL, since lavaduct can't know whether the server speaks https.
+
+**Source.** `src/manifest/manifest.ts` `analyzeManifest`. Commit `6046f96`.
+
+**Tests.** `test/manifest-search-provider-http.test.js`.
+
+### B11. Sandbox pages get no `eval` without a sandbox policy
+
+**Firefox.** Without a sandbox CSP in the manifest, Firefox applies `script-src 'self'` to `sandbox.pages`, so `eval` and inline scripts fail there. Chrome's default sandbox policy allows both. Measured in Firefox 159 for MV3 and MV2; Firefox takes Chrome's default in MV3 `content_security_policy.sandbox` and MV2 `sandbox.content_security_policy` without a warning.
+
+**Symptom.** Zotero's translators failed with CSP `eval` refusals at `sandboxManager.js:73`.
+
+**Workaround.** When sandbox pages are listed and no sandbox policy is, the transform writes Chrome's default in the place Firefox reads for the manifest version. An explicit policy is kept.
+
+**Source.** `src/manifest/manifest.ts` `lacksSandboxCsp`, `CHROME_SANDBOX_CSP`, `transformManifest`. Commit `4ab5141`.
+
+**Tests.** `test/manifest-sandbox-default-csp.test.js`, including live `eval` in Firefox for MV3 and MV2.
+
 ---
 
 ## C. Permissions
@@ -280,15 +328,15 @@ Chrome ignores a lot of what it doesn't like in a manifest. Firefox validates ag
 
 ### C2. Some permissions belong in only one list
 
-**Firefox.** Permissions Firefox grants without a prompt (`alarms`, `contextMenus`, `declarativeNetRequestWithHostAccess`, `dns`, `identity`, `storage`, `unlimitedStorage`) are ignored in `optional_permissions`, and `permissions.request()` for them throws. `userScripts` is the reverse: Firefox only grants it at runtime, so it is ignored in `permissions`.
+**Firefox.** Permissions Firefox grants without a prompt (`alarms`, `contextMenus`, `declarativeNetRequestWithHostAccess`, `dns`, `identity`, `storage`, `unlimitedStorage`) are ignored in `optional_permissions`, and `permissions.request()` for them throws. `declarativeNetRequest` is read from `permissions` only too, with a prompt at install. `userScripts` is the reverse: Firefox only grants it at runtime, so it is ignored in `permissions`.
 
-**Symptom.** An optional `contextMenus` is silently missing, or a required `userScripts` is never granted.
+**Symptom.** An optional `contextMenus` is silently missing, an optional `declarativeNetRequest` leaves `chrome.declarativeNetRequest` undefined, or a required `userScripts` is never granted.
 
 **Workaround.** Each is moved to the list Firefox reads, and the report says "Moved" rather than "Removed".
 
-**Source.** `INSTALL_TIME_PERMISSIONS`, `OPTIONAL_ONLY_PERMISSIONS` in `src/manifest/compat-data.ts`; the move in `transformManifest`; report wording in `summarizeManifestChanges` (`src/analyze/report.ts`). Commits `fda9450`, `5ef7a71`, `04ae2d4`.
+**Source.** `INSTALL_TIME_PERMISSIONS`, `OPTIONAL_ONLY_PERMISSIONS` in `src/manifest/compat-data.ts`; the move in `transformManifest`; report wording in `summarizeManifestChanges` (`src/analyze/report.ts`). Commits `fda9450`, `5ef7a71`, `04ae2d4`, `e719c3b`.
 
-**Tests.** `test/manifest-transform.test.js`: "permissions land where Firefox accepts them", "an optional list emptied by the move is removed". `test/manifest-analysis.test.js`: "optional permissions Firefox only grants at install are reported as moved". `test/report-summary.test.js`: "a permission the transform moves between lists is reported as moved, not removed".
+**Tests.** `test/manifest-transform.test.js`: "permissions land where Firefox accepts them", "an optional list emptied by the move is removed". `test/manifest-analysis.test.js`: "optional permissions Firefox only grants at install are reported as moved". `test/report-summary.test.js`: "a permission the transform moves between lists is reported as moved, not removed". `test/manifest-optional-dnr-permission.test.js`.
 
 ### C3. A blocking `webRequest` listener needs `webRequestBlocking`
 
@@ -304,15 +352,15 @@ Chrome ignores a lot of what it doesn't like in a manifest. Firefox validates ag
 
 ### C4. A match pattern with a port never matches
 
-**Firefox.** Firefox accepts `http://localhost:3000/*` but compares the port as part of the host name, so the pattern matches nothing.
+**Firefox.** Firefox accepts `http://localhost:3000/*` but compares the port as part of the host name, so the pattern matches nothing. It has no port wildcard either: Chrome's `http://localhost:*/*` fails its grammar, while a pattern without a port matches every port.
 
-**Symptom.** A content script or host grant silently never applies.
+**Symptom.** A content script or host grant silently never applies. A port wildcard blocked the conversion in a content script, and removed the host permission it was in.
 
-**Workaround.** A warning that suggests the pattern without its port, which in Firefox matches every port on that host. The conversion doesn't drop the port itself.
+**Workaround.** A concrete port gets a warning that suggests the pattern without its port; the conversion doesn't drop it. A port wildcard is dropped everywhere patterns appear (`withoutPortWildcard`), which keeps its meaning.
 
-**Source.** `src/manifest/manifest.ts` `portIssue`. Commit `5ef7a71`.
+**Source.** `src/manifest/manifest.ts` `portIssue`, `withoutPortWildcard`. Commits `5ef7a71`, `1d3fc44`.
 
-**Tests.** `test/manifest-analysis.test.js`: "a pattern with a port is called out, since Firefox never matches it".
+**Tests.** `test/manifest-analysis.test.js`: "a pattern with a port is called out, since Firefox never matches it". `test/manifest-port-wildcard.test.js`.
 
 ### C5. `incognito: "split"`
 
@@ -504,6 +552,30 @@ A Firefox add-on's pages live at `moz-extension://<uuid>`, where the UUID is ran
 
 **Tests.** None.
 
+### E8. `port.postMessage` throws on a function
+
+**Firefox.** Ports structured-clone their messages, and a function in the message throws `DataCloneError: Function object could not be cloned.` Chrome serializes a web page's answer as JSON, so a function simply drops out.
+
+**Symptom.** An `onMessageExternal` listener answering `{ ok: true, f() {} }` never reached the page; the receiver swallowed the error and the page got "No response from the extension." after 30 seconds.
+
+**Workaround.** The page bridge's receiver sends the answer through `JSON.stringify`, and an answer JSON can't hold fails at once with an error.
+
+**Source.** `src/templates/page-bridge-bg.js`, `src/templates/page-bridge-cs.js`. Commit `3c66dfd`.
+
+**Tests.** `test/page-bridge-json-response.test.js`.
+
+### E9. A relay's port reaches the extension's `onConnect` listeners
+
+**Firefox.** The page bridge relays a web page's message over a `runtime.connect` port, and every `runtime.onConnect` listener in the background hears that port. In Chrome a web page's message never reaches `onConnect`, so an extension's listener may keep one port per tab or disconnect names it doesn't know.
+
+**Symptom.** A listener that disconnected unknown ports cost the page its answer ("The extension closed the connection without answering."); one keyed by tab replaced its content script's port with the relay's.
+
+**Workaround.** The receiver wraps `onConnect.addListener` so the extension's listeners skip `__pageBridge` ports, with `removeListener` and `hasListener` mapped to the extension's own functions.
+
+**Source.** `src/templates/page-bridge-bg.js` `hideRelayPorts`. Commit `449b3aa`.
+
+**Tests.** `test/firefox-page-bridge-onconnect.test.js`.
+
 ---
 
 ## F. APIs Firefox lacks or answers differently
@@ -572,15 +644,15 @@ See [[Runtime Shim]] for how each part is gated. Most parts are only emitted for
 
 ### F6. `runtime.getContexts` refuses `OFFSCREEN_DOCUMENT`
 
-**Firefox.** Firefox's `ContextType` has no `OFFSCREEN_DOCUMENT`, and a filter that names it is refused.
+**Firefox.** Firefox's context types are `BACKGROUND`, `POPUP`, `SIDE_PANEL` and `TAB`, and a filter that names `OFFSCREEN_DOCUMENT` is refused. Its `runtime.ContextType` object has no `OFFSCREEN_DOCUMENT` member either, so a filter built from Chrome's enum reaches Firefox as `[undefined]` ("Expected string instead of undefined"). `storage.session` exists only for an add-on with the `storage` permission.
 
-**Symptom.** Code asking whether its offscreen document exists throws. Volume Master did in the October round.
+**Symptom.** Code asking whether its offscreen document exists throws. Volume Master did in the October round, and Speechify in the November one, through `ContextType.OFFSCREEN_DOCUMENT`. In an add-on without the `storage` permission the shim's own answer threw too.
 
-**Workaround.** The type is taken out of the filter before Firefox sees it, and a matching context is added back from the URL the offscreen emulation recorded (F1).
+**Workaround.** The type is taken out of the filter before Firefox sees it, and a matching context is added back from the URL the offscreen emulation recorded (F1): in `storage.session`, or in `localStorage` without the permission, while the background answers from memory. The wrapper also gives `runtime.ContextType` the member it lacks.
 
-**Source.** `src/runtime/firefox-compat-shim.js` `installGetContexts`. Commit `4473416`. The analyzer's compatibility table still warns that this call throws; see the note at the end of this page.
+**Source.** `src/runtime/firefox-compat-shim.js` `installGetContexts`, `recordedOffscreen`. Commits `4473416`, `6b34341`, `13ab7b0`.
 
-**Tests.** `test/shim-firefox-gaps.test.js`: "runtime.getContexts answers OFFSCREEN_DOCUMENT from the offscreen emulation", "the offscreen emulation records its document for the add-on's other pages".
+**Tests.** `test/shim-firefox-gaps.test.js`: "runtime.getContexts answers OFFSCREEN_DOCUMENT from the offscreen emulation", "the offscreen emulation records its document for the add-on's other pages". `test/shim-offscreen-without-storage.test.js`, `test/shim-getcontexts-offscreen-enum.test.js`, `test/shim-getcontexts-incognito.test.js`.
 
 ### F7. User scripts: a runtime-only grant and a reduced world
 
@@ -593,6 +665,54 @@ See [[Runtime Shim]] for how each part is gated. Most parts are only emitted for
 **Source.** `src/runtime/firefox-compat-shim.js` `installUserScriptEvents`, `userScriptWorldPrelude`, `wrapUserScripts`. Commit `4473416`.
 
 **Tests.** `test/shim-firefox-gaps.test.js`: "user script events wait for Firefox's runtime grant, and keep the listeners added before it", "user scripts get Chrome's runtime.id in their world, and getScripts hides how", "an add-on that never asks for userScripts gets no stand-in events".
+
+### F8. `permissions.*` throws on a permission name Firefox doesn't know
+
+**Firefox.** `permissions.contains`, `request` and `remove` throw synchronously, in promise and callback form, when the list names a permission Firefox lacks (`offscreen`, `sidePanel`, `debugger` and the rest of C1). Chrome answers `true` for a permission its manifest granted.
+
+**Symptom.** Speechify checks `permissions.contains({ permissions: ["offscreen"] })` before creating its offscreen document; the throw meant the document was never created, and every message to it failed with "Receiving end does not exist", about 2,000 in seconds.
+
+**Workaround.** The shim answers for every permission the transform removed: `true` when the Chrome manifest asked for it and the shim emulates it, else `false`. Other names go to Firefox, and `getAll` lists the emulated ones.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installPermissions`; `src/runtime/shim.ts` `permissionAnswers`; `declaredPermissions` from `src/convert.ts`. Commit `d809d50`.
+
+**Tests.** `test/shim-permissions-removed.test.js`.
+
+### F9. webRequest refuses `"extraHeaders"`, and `onErrorOccurred` any third argument
+
+**Firefox.** Firefox shows every header without asking, has no `"extraHeaders"` value, and refuses a listener whose extra-info spec names it (`Invalid enumeration value "extraHeaders"`). Chrome needs it for headers such as `Cookie` and `Referer`. Separately, `onErrorOccurred.addListener` refuses any third argument, even `undefined` or `[]`, where `onCompleted` takes `[]`. Measured in Firefox 159.
+
+**Symptom.** AdGuard's filtering engine never started ("Cannot be started"): it adds `"extraHeaders"` unconditionally for `onResponseStarted`, and registers every event through one helper that passes a spec, `undefined` for `onErrorOccurred`.
+
+**Workaround.** The shim drops `"extraHeaders"` from the spec and leaves out a spec that is missing or empty.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installWebRequestExtraHeaders`. Commits `2156217`, `82860d9`.
+
+**Tests.** `test/shim-webrequest-extraheaders.test.js`, `test/shim-webrequest-empty-spec.test.js`.
+
+### F10. Messages are structured-cloned, not sent as JSON
+
+**Firefox.** Extension messages go through structured clone, which fails on a `URL` or a function. Chrome serializes them as JSON (a `URL` becomes its string, a function drops out). Per entry point, in Firefox 159: `runtime.sendMessage` and `tabs.sendMessage` reject with `DataCloneError`, or call back with it as `lastError`; `Port.postMessage` throws it; an answer through `sendResponse` or a listener's promise fails silently, and the sender gets "Receiving end does not exist." The page bridge's port hits the same (E8).
+
+**Symptom.** Speechify's `tabs.sendMessage` with a `URL` in the message failed with "URL object could not be cloned".
+
+**Workaround.** The shim keeps Firefox's clone for anything it can clone and, on a clone error, sends the message's JSON copy instead. Answers are checked with `structuredClone` before they go. Native messaging is left alone.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installMessageJsonFallback`. Commit `39a4079`.
+
+**Tests.** `test/shim-message-json-fallback.test.js`.
+
+### F11. Sandbox pages have no `chrome` at all
+
+**Firefox.** A manifest sandbox page gets no extension API and no `chrome` global. Chrome defines `window.chrome` on every page; in a sandbox page it holds no extension APIs.
+
+**Symptom.** Zotero's sandbox page runs `browser-polyfill.js`, which threw `ReferenceError: chrome is not defined`.
+
+**Workaround.** In a `moz-extension:` page with neither `chrome` nor `browser`, the shim defines an empty `chrome` object.
+
+**Source.** `src/runtime/firefox-compat-shim.js`. Commit `07b88a6`.
+
+**Tests.** `test/shim-sandbox-page-chrome.test.js`.
 
 ---
 
@@ -704,15 +824,15 @@ Firefox gives add-ons no DevTools protocol. Claude in Chrome drives tabs entirel
 
 ### H2. SpiderMonkey isn't V8, and page CSP applies
 
-**Firefox.** Evaluation runs in the page through `scripting.executeScript({ world: "MAIN" })`. SpiderMonkey has no REPL mode, words errors differently ("return not in function" where V8 says "Illegal return statement") and formats stacks differently. Main-world code is page script, so the page's CSP governs `eval`, and Firefox has nothing like `Page.setBypassCSP`.
+**Firefox.** Evaluation runs in the page through `scripting.executeScript({ world: "MAIN" })`. SpiderMonkey has no REPL mode, words errors differently ("return not in function" where V8 says "Illegal return statement"), formats stacks differently, and counts error lines and columns from 1 where DevTools counts from 0. Main-world code is page script, so the page's CSP governs `eval`, and Firefox has nothing like `Page.setBypassCSP`. `executeScript` awaits a result only when it is a native promise and tries to clone anything else, and a page may replace `window.Promise` (Angular's zone.js does).
 
-**Symptom.** Clients built for V8 misread results. Claude in Chrome's JavaScript tool evaluates in REPL mode and retries inside an async function only on a compile-time "Illegal return statement" without a stack.
+**Symptom.** Clients built for V8 misread results. Claude in Chrome's JavaScript tool evaluates in REPL mode and retries inside an async function only on a compile-time "Illegal return statement" without a stack. On a page with its own `Promise`, every awaited evaluation failed with "result is non-structured-clonable data".
 
-**Workaround.** `evaluate` compiles the code inside a branch that never runs, to tell compile errors from runtime ones; a REPL-mode await error is retried as an async function that returns the last expression. Firefox's messages are rewritten into V8's, stacks into V8's `at` lines, and results into V8-style remote objects so `callFunctionOn`, `getProperties` and `awaitPromise` work. On a page whose CSP forbids eval, evaluation fails; there's no workaround.
+**Workaround.** `evaluate` compiles the code inside a branch that never runs, to tell compile errors from runtime ones; a REPL-mode await error is retried as an async function that returns the last expression. Firefox's messages are rewritten into V8's, stacks into V8's `at` lines, and results into V8-style remote objects so `callFunctionOn`, `getProperties` and `awaitPromise` work. Awaited results go through an async function, which always returns a native promise (`2025f66`). Exception details report lines and columns 0-based, and a compile error drops the extra line the compile check adds (`adda4fd`). On a page whose CSP forbids eval, evaluation fails; there's no workaround.
 
-**Source.** `src/runtime/cdp-emulation.js` `cdpMain`, `evaluate`, `replFunction`, `v8SyntaxMessage`, `errorDescription`, `remote`. Commit `c372485`.
+**Source.** `src/runtime/cdp-emulation.js` `cdpMain`, `evaluate`, `settle`, `replFunction`, `v8SyntaxMessage`, `errorDescription`, `exceptionDetails`, `remote`. Commits `c372485`, `2025f66`, `adda4fd`.
 
-**Tests.** `test/shim-debugger.test.js`: "a top-level return gets V8's compile error, and the async retry it triggers returns the value", "REPL mode awaits at the top level and returns the last expression", "a runtime error carries a stack, so it isn't taken for a compile error", "results are DevTools remote objects". The CSP case has no test.
+**Tests.** `test/shim-debugger.test.js`: "a top-level return gets V8's compile error, and the async retry it triggers returns the value", "REPL mode awaits at the top level and returns the last expression", "a runtime error carries a stack, so it isn't taken for a compile error", "results are DevTools remote objects". `test/shim-debugger-page-promise.test.js`, `test/shim-debugger-exception-position.test.js`. The CSP case has no test. `test/debugger-sandbox.js` runs page scripts the way Firefox's `executeScript` does: native promises only, clone failures fail the call, several frames per tab.
 
 ### H3. Input can only be synthetic
 
@@ -720,11 +840,11 @@ Firefox gives add-ons no DevTools protocol. Claude in Chrome drives tabs entirel
 
 **Symptom.** A "click" would fire listeners and do nothing else: no focus, no caret, no typing, no form submission, no scrolling.
 
-**Workaround.** The content-script side fires the full pointer and mouse sequence and performs the defaults itself: hover chains, focus and caret placement (`caretPositionFromPoint`), double- and triple-click selection, wheel scrolling, Tab focus moves, Enter's implicit form submission, and text entry through `execCommand("insertText")` so undo works. A link click that would open a new tab is cancelled in the page and opened by the background. It uses Firefox's `openOrClosedShadowRoot()` to hit-test inside closed shadow roots. `window.open` from a click handler is still blocked, and a page can still see `isTrusted === false`.
+**Workaround.** The content-script side fires the full pointer and mouse sequence and performs the defaults itself: hover chains, focus and caret placement (`caretPositionFromPoint`), double- and triple-click selection, wheel scrolling, Tab focus moves, Enter's implicit form submission, and text entry through `execCommand("insertText")` so undo works. Enter on a focused `<input>` of type `submit`, `reset`, `button` or `image` clicks that input, as a browser does, instead of submitting the form through its first button (`0363123`). A link click that would open a new tab is cancelled in the page and opened by the background. It uses Firefox's `openOrClosedShadowRoot()` to hit-test inside closed shadow roots. `window.open` from a click handler is still blocked, and a page can still see `isTrusted === false`.
 
-**Source.** `src/runtime/cdp-emulation.js` `cdpIsolated`, `mouse`, `key`, `interceptNewTab`, `submitImplicitly`. Commit `c372485`.
+**Source.** `src/runtime/cdp-emulation.js` `cdpIsolated`, `mouse`, `key`, `interceptNewTab`, `submitImplicitly`. Commits `c372485`, `0363123`.
 
-**Tests.** `test/firefox-debugger.test.js` exercises a click and typing (insertText, Backspace, Enter) in a real Firefox. No unit test covers `Input.*`.
+**Tests.** `test/firefox-debugger.test.js` exercises a click and typing (insertText, Backspace, Enter) in a real Firefox, and `test/firefox-debugger-enter-on-input-button.test.js` checks Enter on input buttons there. No unit test covers `Input.*`.
 
 ### H4. Screenshots: `captureTab` scales by the tab's zoom
 
@@ -740,15 +860,15 @@ Firefox gives add-ons no DevTools protocol. Claude in Chrome drives tabs entirel
 
 ### H5. Events come from other APIs
 
-**Firefox.** No `Page.*`, `Network.*` or `Runtime.consoleAPICalled` events, and a real `alert`, `confirm` or `prompt` would block the page and every later injected command.
+**Firefox.** No `Page.*`, `Network.*` or `Runtime.consoleAPICalled` events, and a real `alert`, `confirm` or `prompt` would block the page and every later injected command. `webNavigation` reports a fragment or history navigation through `onReferenceFragmentUpdated` or `onHistoryStateUpdated` and never fires `onCommitted` for it. Many ordinary navigations start with a load Firefox cancels with `NS_BINDING_ABORTED` (error code 2152398850) and then loads again, even with no debugger attached.
 
-**Symptom.** Clients see no navigation, no network traffic and no console, and the first dialog hangs the session.
+**Symptom.** Clients see no navigation, no network traffic and no console, and the first dialog hangs the session. `Page.navigate` to a fragment waited out its 30-second timeout, and a navigation that loaded fine came back with `errorText: "Error code 2152398850"`.
 
-**Workaround.** Navigation and lifecycle events are built from `webNavigation`, network events from `webRequest` (only while a session has Network on), and console calls and uncaught errors from a hook in the page, relayed through the content script. Dialogs are answered in the page (`confirm` returns true, `prompt` its default) and reported as `Page.javascriptDialogOpening`; `handleJavaScriptDialog` can't change an answer the page already got. Response bodies aren't available.
+**Workaround.** Navigation and lifecycle events are built from `webNavigation`, network events from `webRequest` (only while a session has Network on), and console calls and uncaught errors from a hook in the page, relayed through the content script. A same-document navigation to the requested URL answers `Page.navigate` at once, without a `loaderId`, as Chrome does (`d96466f`). The abort counts as a failure only when no navigation follows and the tab has stopped loading (`eb55221`). Dialogs are answered in the page (`confirm` returns true, `prompt` its default) and reported as `Page.javascriptDialogOpening`; `handleJavaScriptDialog` can't change an answer the page already got. Unhooking, on detach or `Runtime.disable`, reaches every frame and restores only methods the hook still owns, so a wrapper the page added later survives (`25e8f32`, `2ba7c78`). The `webRequest` listeners go when the last session with Network on ends for any reason, a closed tab included (`a4e735a`). Response bodies aren't available. The hooks go in when a navigation commits, after the page's inline scripts ran, so a dialog or console call during page load is missed.
 
-**Source.** `src/runtime/cdp-emulation.js` `hookLifecycle`, `hookNetwork`, `hookConsole`, `hookDialogs`, `onReports`. Commit `c372485`; the internal messages hidden through the shared `hideInternalMessages` since `332d83b`.
+**Source.** `src/runtime/cdp-emulation.js` `hookLifecycle`, `waitForCommit`, `hookNetwork`, `hookConsole`, `hookDialogs`, `everyFrame`, `unhook`, `ended`, `onReports`. Commit `c372485`; the internal messages hidden through the shared `hideInternalMessages` since `332d83b`.
 
-**Tests.** `test/shim-debugger.test.js`: "navigation, console, dialog and network events reach onEvent listeners", "closing the tab detaches it with target_closed, a deliberate detach doesn't".
+**Tests.** `test/shim-debugger.test.js`: "navigation, console, dialog and network events reach onEvent listeners", "closing the tab detaches it with target_closed, a deliberate detach doesn't". `test/shim-debugger-navigate-same-document.test.js`, `test/shim-debugger-navigate-abort-restart.test.js`, `test/shim-debugger-detach-unhooks-frames.test.js`, `test/shim-debugger-console-unhook-keeps-page-wrappers.test.js`, `test/shim-debugger-closed-tab-network.test.js`.
 
 ### H6. Frames by frame ID, and pages no add-on may script
 
@@ -789,11 +909,11 @@ Some commands succeed as no-ops (any `X.enable` or `X.disable` without a real im
 | `Page.setBypassCSP` | Firefox can't lift a page's content security policy for add-ons |
 | `Fetch.enable` | use webRequest instead |
 
-`Fetch.enable` never reaches its entry: the no-op pattern is checked first and answers `{}`. Only tabs are targets, and `Target.attachToTarget` isn't implemented.
+The refused list is checked before the no-op pattern, so `Fetch.enable` is refused rather than answered `{}` (`4784c3e`). Only tabs are targets, and `Target.attachToTarget` isn't implemented.
 
-**Source.** `src/runtime/cdp-emulation.js` `CDP_UNSUPPORTED`, `CDP_NOOP_RE`, `sendCommand`. Commit `c372485`.
+**Source.** `src/runtime/cdp-emulation.js` `CDP_UNSUPPORTED`, `CDP_NOOP_RE`, `sendCommand`. Commits `c372485`, `4784c3e`.
 
-**Tests.** `test/shim-debugger.test.js` covers an unknown method ("'Foo.bar' wasn't found"); neither table has a test.
+**Tests.** `test/shim-debugger.test.js` covers an unknown method ("'Foo.bar' wasn't found"); `test/shim-debugger-unsupported-enable.test.js` covers `Fetch.enable`.
 
 ---
 
@@ -961,7 +1081,31 @@ A Firefox content script runs in a sandbox whose `window` and `self` are Xray wr
 
 **Source.** `src/input/stage.ts` `guardAncestorOriginsAccess`. Inherited from viaduct-cli; "Firefox 148+" added in `bf53fd0`.
 
-**Tests.** None.
+**Tests.** `test/stage-ancestor-origins-complex-receiver.test.js` covers receivers the guard must leave alone.
+
+### J4. A content script's global hears the page's errors, never its own
+
+**Firefox.** In a content script `self` is the web page's window, so `error` and `unhandledrejection` listeners on it receive the page's own errors and rejections. A content script's own uncaught error or rejection is never dispatched there. Measured in Firefox 159.
+
+**Symptom.** A `--debug` build filled the content script's log with every error the visited site threw, filed under the add-on, and still missed the content script's own.
+
+**Workaround.** The debug ring tees uncaught errors and rejections only in the background and extension pages.
+
+**Source.** `src/runtime/debug-ring.js`. Commit `9c9dcdf`.
+
+**Tests.** `test/shim-debug-content-page-errors.test.js`.
+
+### J5. An MV3 add-on's scripts must have a JavaScript file name
+
+**Firefox.** In an MV3 add-on Firefox runs a `moz-extension:` file as a script only when its name ends in an extension its MIME table maps to JavaScript (`.js`, `.mjs`, `.jsm`, any case). Anything else, no extension included, is refused: "Loading script with URI … was blocked because the file extension is not allowed" (`CheckAllowExtensionProtocolScriptLoad` in `nsContentSecurityManager.cpp`). It covers `<script src>`, `content_scripts`, background scripts, `importScripts`, `Worker`, `import` and `scripting.executeScript` files; a refused file in a `content_scripts` entry stops the entry's other scripts too. MV2 add-ons are exempt from the check. Chrome runs any name. Measured in Firefox 159.
+
+**Symptom.** Save to Google Drive's options page loads `js/rpc.js.compiled`; in Firefox it was refused and the page had no `gapi`.
+
+**Workaround.** For MV3, staging gives each such script a `<name>.js` copy and rewrites the references it can find (see [[Input Handling]], pass 0). `executeScript` file lists and paths built at runtime are left alone.
+
+**Source.** `src/input/stage.ts` `renameNonJsScripts`. Commit `7bc4f18`.
+
+**Tests.** `test/stage-script-file-extension.test.js`, including a real-Firefox run.
 
 ---
 
@@ -1071,27 +1215,27 @@ See [[Install and Profiles]].
 
 ### L5. Linux moved the profile root in Firefox 147
 
-**Firefox.** From 147, Firefox on Linux keeps profiles in `$XDG_CONFIG_HOME/mozilla/firefox` unless `~/.mozilla` already exists or `MOZ_LEGACY_HOME=1`, and ignores a relative `XDG_CONFIG_HOME`. The snap and Flatpak keep their own layouts.
+**Firefox.** From 147, Firefox on Linux keeps profiles in `$XDG_CONFIG_HOME/mozilla/firefox` unless `~/.mozilla/firefox` (or `~/mozilla`, its `MOZ_USER_DIR`) already exists or `MOZ_LEGACY_HOME=1`, and ignores a relative `XDG_CONFIG_HOME`. A bare `~/.mozilla` doesn't count: native messaging apps create `~/.mozilla/native-messaging-hosts`, which Firefox still reads from there, on XDG machines too. The snap keeps its own layout, and the Flatpak switches to the old one only when `~/.var/app/org.mozilla.firefox/.mozilla/firefox` exists.
 
-**Symptom.** No profiles found on a new Linux install.
+**Symptom.** No profiles found on a new Linux install. Before `4f5d178`, any `~/.mozilla` (one `--native-hosts` run was enough to create it) sent lavaduct to the empty legacy root, and the default profile was never found.
 
-**Workaround.** `linuxProfileRoot` follows the same rule for each kind of install.
+**Workaround.** `linuxProfileRoot` follows the same rule for each kind of install, and `profileRoots` ignores a relative `XDG_CONFIG_HOME` too.
 
-**Source.** `src/firefox/platform/linux.ts` `linuxProfileRoot`, `profileRoots`. Commits `9cb841b`, `cfeb7e4`.
+**Source.** `src/firefox/platform/linux.ts` `linuxProfileRoot`, `profileRoots`, `xdgConfigHome`. Commits `9cb841b`, `cfeb7e4`, `4f5d178`, `4e91cc4`.
 
-**Tests.** `test/firefox-platform.test.js`: "Linux: each kind of install reads its own profile root".
+**Tests.** `test/firefox-platform.test.js`: "Linux: each kind of install reads its own profile root". `test/firefox-linux-xdg-legacy-root.test.js`, `test/firefox-linux-relative-xdg-profile-roots.test.js`.
 
 ### L6. Telling whether Firefox holds a profile
 
-**Firefox.** On macOS and Linux Firefox holds an fcntl lock on `.parentlock` (with a `lock` symlink on Linux, or a symlink lock where fcntl locks aren't available). On Windows it keeps `parent.lock` open without sharing and never deletes it, so the file existing means nothing.
+**Firefox.** On macOS and Linux Firefox holds an fcntl lock on `.parentlock`. On Linux it also writes a `lock` symlink, `<ip>:+<pid>` beside a working fcntl lock; where fcntl locks fail (NFS without lockd), it locks with the symlink alone, `<ip>:<pid>` without the `+`. On Windows it keeps `parent.lock` open without sharing and never deletes it, so the file existing means nothing.
 
-**Symptom.** A running Firefox missed, or a stale lock believed.
+**Symptom.** A running Firefox missed, or a stale lock believed. A profile locked by the symlink alone looked free, and lavaduct started a second Firefox on it.
 
-**Workaround.** `lsof` on macOS (write access only, so Spotlight readers don't count), `/proc/locks` compared by inode on Linux, and an open-for-EBUSY test on Windows.
+**Workaround.** `lsof` on macOS (write access only, so Spotlight readers don't count), `/proc/locks` compared by inode on Linux, then a live `lock` symlink without the `+` when `/proc/locks` has no holder, and an open-for-EBUSY test on Windows.
 
-**Source.** `src/firefox/platform/darwin.ts` `lockHolders`; `linux.ts` `procLocksHolder`; `win32.ts` `profileLocked`; `shared.ts` `symlinkLockHolder`. Commit `9cb841b`.
+**Source.** `src/firefox/platform/darwin.ts` `lockHolders`; `linux.ts` `procLocksHolder`, `lockState`; `win32.ts` `profileLocked`; `shared.ts` `symlinkLockHolder`. Commits `9cb841b`, `2fb75dc`.
 
-**Tests.** `test/firefox-platform.test.js`: "Linux: /proc/locks gives the PID holding a lock, not one waiting for it". The real-Firefox tests in `test/firefox-bidi.test.js` check `profileInUse` before and after a quit.
+**Tests.** `test/firefox-platform.test.js`: "Linux: /proc/locks gives the PID holding a lock, not one waiting for it". `test/firefox-linux-symlink-only-lock.test.js`. The real-Firefox tests in `test/firefox-bidi.test.js` check `profileInUse` before and after a quit.
 
 ### L7. Snap and Flatpak can't see hidden folders or the host's `/tmp`
 
@@ -1313,15 +1457,15 @@ See [[Install and Profiles]].
 
 ### O2. The live database is locked, and recent rows sit in the WAL
 
-**Firefox.** On macOS and Linux Firefox holds an exclusive lock on the database. Recent writes are only in the `-wal` file, and opening the database at all would leave a `-shm` file in the profile.
+**Firefox.** On macOS and Linux Firefox holds an exclusive lock on the database. Recent writes are only in the `-wal` file, and opening the database at all would leave a `-shm` file in the profile. IndexedDB lets the `-wal` reach 5,000 pages (about 20 MB), then SQLite truncates it, at any moment while Firefox runs.
 
-**Symptom.** "database is locked", missing entries, or a modified profile.
+**Symptom.** "database is locked", missing entries, or a modified profile. A truncation during the copy hung `--logs` for good: `copyFileSync` asks libuv for the size the file had when the copy began, and once the file shrinks every read past its end returns nothing and the loop asks again.
 
-**Workaround.** The database and its `-wal` are copied to a scratch folder (copied again if Firefox wrote to them mid-copy, up to five tries) and the copy is read with `node:sqlite`.
+**Workaround.** The database and its `-wal` are copied to a scratch folder (copied again if Firefox wrote to them mid-copy, up to five tries) and the copy is read with `node:sqlite`. `copyToEnd` reads each file up to wherever it ends now instead of using `copyFileSync`; a copy that came out short fails the size check and is taken again.
 
-**Source.** `src/firefox/storage.ts` `copyDatabase`, `queryValue`. Commit `f4af135`.
+**Source.** `src/firefox/storage.ts` `copyDatabase`, `copyToEnd`, `queryValue`. Commits `f4af135`, `047e5da`.
 
-**Tests.** `test/storage-read-debug-log.test.js`: "reads while another connection holds the database's exclusive lock, as Firefox does", "reads a log that only reached the -wal file of a running Firefox", "leaves the profile exactly as it was".
+**Tests.** `test/storage-read-debug-log.test.js`: "reads while another connection holds the database's exclusive lock, as Firefox does", "reads a log that only reached the -wal file of a running Firefox", "leaves the profile exactly as it was". `test/storage-wal-shrinks-during-copy.test.js`: "a -wal that SQLite truncates while it's being copied doesn't hang the read".
 
 ### O3. Large values move out of the row
 
@@ -1453,7 +1597,6 @@ See [[AMO Signing]].
 
 ## Where the docs disagree with the code
 
-- `src/manifest/compat-data.ts` still says `runtime.getContexts()` with `OFFSCREEN_DOCUMENT` "throws in Firefox", and the `offscreen` note says `getContexts()` doesn't list the document. The shim has answered both since `4473416` (F6), so `--analyze` warns about something already handled, and `test/manifest-compat-table.test.js` asserts the stale claim.
 - `docs/design.md` (manifest transform) says DNR rules using `domains` or `excludedDomains` are dropped; the code renames them (I2) and drops `topDomains` and `excludedTopDomains`, which the design doesn't mention. It also lists 5,000 dynamic and 5,000 session rules among the limits `dnr.ts` applies; only the three static limits exist (I6). README drift as well: the README and the design give "Firefox would otherwise ignore them" or "drops invalid static rules silently" as the reason, where `dnr.ts` says Firefox ignores the unknown key, so the rule matches more (I1).
 - README drift: "What the conversion changes" in the README, and `docs/design.md`, say `chrome-extension://` URLs in the sources become `moz-extension://` without exception. Concrete-host URLs are deliberately left alone (D1), and URLs built from `runtime.id` become `runtime.getURL` calls (D3).
 - `docs/design.md` describes the page bridge as viaduct-cli's `oauth-bridge.ts`. `4964200` rewrote it; little beyond the module name and `deriveChromeId` came over.

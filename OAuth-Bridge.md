@@ -40,7 +40,7 @@ The methods and the event go in only where `identity.launchWebAuthFlow` exists, 
 ### How getAuthToken gets a token
 
 1. The OAuth client comes from the manifest's `oauth2`. Firefox's `getManifest()` leaves out keys it doesn't know, `oauth2` among them, so when it's missing there the shim fetches the packaged `manifest.json`, where the conversion leaves the key alone. Without a `client_id` the call rejects with Chrome's `Invalid OAuth2 Client ID.`
-2. The scopes are the call's `scopes`, or the manifest's. Sorted and joined, they key the cache. A cached token is returned while it has more than a minute left, and calls for the same scopes that overlap share one flow.
+2. The scopes are the call's `scopes`, or the manifest's. Sorted and joined, they key the cache. A cached token is returned while it has more than a minute left, and overlapping calls for the same scopes and the same `interactive` share one flow. An interactive call made while a silent one is running starts its own flow, which can open the sign-in window the silent one can't (`81463d2`).
 3. The flow is Google's implicit grant: `https://accounts.google.com/o/oauth2/v2/auth` with the client ID, `response_type=token`, the loopback redirect, the scopes and `include_granted_scopes=true`, plus `prompt=none` unless `interactive` is true and `login_hint` when `account.id` is given. `launchWebAuthFlow` runs it with the same `interactive`.
 4. The token is read from the redirect's fragment, or from its query when the fragment has neither a token nor an error. An `error` rejects as `OAuth2 request failed: <error> (<description>)`. The granted scopes come from the redirect's `scope`, and the token lasts `expires_in` seconds, or an hour when that is missing.
 5. A promise caller gets `{ token, grantedScopes }`. A callback gets `(token, grantedScopes)` as two arguments, as Chrome passes them, and on failure it runs with `runtime.lastError` set only while the callback runs.
@@ -75,7 +75,7 @@ Web Store manifests ship without `key`, but the CRX they come in carries the pub
 
 ### The add-on ID
 
-Firefox identifies an add-on by `browser_specific_settings.gecko.id`, and on AMO an ID belongs to whoever submits it first. Without `--addon-id`, `deriveAddonId` builds `<chrome id>.<salt>@lavaduct` (`1167358`). The salt is 8 hex digits created once per user in the state directory (`addon-id-salt.json`, written with an exclusive create so two first runs can't hand out different salts). The same user always gets the same ID for the same extension, so a new conversion updates the installed add-on and keeps its data, and two users converting the same extension never collide on AMO. A local input without a Chrome ID gets a stem built the way Chrome builds an ID, but from the extension's name instead of a key: the first 128 bits of its SHA-256, written with `a` to `p`. An ID longer than 80 characters, or one AMO wouldn't accept, is an error that points at `--addon-id`. The `@lavaduct` suffix comes from `ADDON_ID_SUFFIX` in `src/name.ts` and can't change once add-ons are signed with it. [[AMO Signing]] covers the rest.
+Firefox identifies an add-on by `browser_specific_settings.gecko.id`, and on AMO an ID belongs to whoever submits it first. Without `--addon-id`, `deriveAddonId` builds `<chrome id>.<salt>@lavaduct` (`1167358`). The salt is 8 hex digits created once per user in the state directory (`addon-id-salt.json`, published with a hard link so two first runs can't hand out different salts or read a half-written file). The same user always gets the same ID for the same extension, so a new conversion updates the installed add-on and keeps its data, and two users converting the same extension never collide on AMO. A local input without a Chrome ID gets a stem built the way Chrome builds an ID, but from the extension's name instead of a key: the first 128 bits of its SHA-256, written with `a` to `p`. An ID longer than 80 characters, or one AMO wouldn't accept, is an error that points at `--addon-id`. The `@lavaduct` suffix comes from `ADDON_ID_SUFFIX` in `src/name.ts` and can't change once add-ons are signed with it. [[AMO Signing]] covers the rest.
 
 ### runtime.id in Firefox
 
@@ -94,10 +94,12 @@ Chrome gives every page on a site listed in `externally_connectable.matches`, in
 | Change | Detail |
 |---|---|
 | Three files staged | `lavaduct-page-bridge.js`, `lavaduct-page-bridge-cs.js` and `lavaduct-page-bridge-bg.js`, with the Chrome ID and the channel filled in |
-| Two `content_scripts` entries, put first | The relay, then the page-world script with `world: "MAIN"`, both on `matches` with `run_at: "document_start"` and `all_frames: true` |
+| Two `content_scripts` entries, put first | The relay, then the page-world script with `world: "MAIN"`, both with `run_at: "document_start"` and `all_frames: true`, on `externally_connectable.matches` adapted for Firefox (see below) |
 | The receiver loaded ahead of the background code | See [Loading the receiver first](#loading-the-receiver-first) |
 | `externally_connectable` removed | Firefox only warns about it, and the bridge replaces it |
 | For framed sites only | `webRequest`, `webRequestBlocking`, `declarativeNetRequestWithHostAccess` and host access to each site ([[Runtime Shim]]) |
+
+Chrome parses `externally_connectable.matches` with every scheme allowed and accepts a port wildcard, so `http://localhost:*/*` and `chrome://newtab/*` are valid there. In `content_scripts`, one pattern Firefox's grammar refuses makes it refuse the whole add-on. `bridgedMatches` drops a port wildcard's port, which in Firefox matches every port, and leaves out any other pattern `matchPatternError` rejects, with a note naming it. When nothing is left, the bridge is skipped with `Page bridge skipped: Firefox refuses every externally_connectable pattern as a content-script match: …` (`4eac6af`). A concrete port (`http://localhost:3000/*`) is kept as written; Firefox never matches it, but dropping the port would let every local port message the add-on.
 
 Running it again changes nothing. The content-script entries are skipped when any entry already lists the page script, and the receiver goes in only where it isn't already.
 
@@ -134,9 +136,11 @@ The page script and the relay talk through `CustomEvent`s on `window` whose `det
 
 The relay opens a `runtime.connect({ name: "__pageBridge" })` port for each request instead of using `runtime.sendMessage`. In Firefox the first `onMessage` listener to return a promise answers a message, and an extension's async listeners return one for every message, so a `sendMessage` relay would get their `undefined` instead of the real answer. The receiver ignores ports with any other name, so the extension's own ports are untouched.
 
+In Chrome a web page's message never reaches `runtime.onConnect`, so an extension's `onConnect` listener may take every port for itself: keep one per tab, or disconnect a name it doesn't know. In Firefox the relay's port reached them, and a listener that turned it away cost the page its answer ("The extension closed the connection without answering."). The receiver wraps `onConnect.addListener` so the extension's listeners never see a `__pageBridge` port; `removeListener` and `hasListener` take the extension's own functions, and if the event's methods can't be replaced a forwarding event takes its place (`449b3aa`).
+
 ### JSON messages
 
-Messages cross as JSON, as Chrome serializes external messages too. A message that can't be serialized rejects in the page with `Message could not be serialized: …`, and an answer that can't be serialized comes back as an error.
+Messages cross as JSON, as Chrome serializes external messages too. A message that can't be serialized rejects in the page with `Message could not be serialized: …`. The receiver sends the answer through `JSON.stringify` before posting it, because Firefox's `port.postMessage` structured-clones and throws on a function where Chrome's JSON drops it; functions and `undefined` members drop out and `toJSON` applies. An answer JSON can't hold (a cycle, a `BigInt`) comes back as an error at once instead of a 30-second timeout (`3c66dfd`).
 
 ### Telling extensions apart
 
@@ -158,11 +162,11 @@ A listener answers with `sendResponse`, keeps the channel open by returning `tru
 
 ### Loading the receiver first
 
-The receiver has to run before the extension's background code, because it captures listeners as the extension adds them. It replaces `onMessageExternal.addListener` and `removeListener` with versions that record the function and still register it with Firefox, so genuine messages from other add-ons keep arriving. If the event's methods can't be replaced, it puts a forwarding event in place of `runtime.onMessageExternal`. A guard (`__pageBridgeReceiver`) keeps a second evaluation from wrapping again. `wireReceiver` puts it first for each kind of background:
+The receiver has to run before the extension's background code, because it captures listeners as the extension adds them. It replaces `onMessageExternal.addListener` and `removeListener` with versions that record the function and still register it with Firefox, so genuine messages from other add-ons keep arriving. If the event's methods can't be replaced, it puts a forwarding event in place of `runtime.onMessageExternal`. A guard (`__pageBridgeReceiver`) keeps a second evaluation from wrapping again. The worker and page paths come from the untrusted manifest, so `wireReceiver` resolves them with `resolveInside` and never writes to one that leads out of the staged directory (`e5f3c9b`). `wireReceiver` puts the receiver first for each kind of background:
 
 | Background | How the receiver goes in |
 |---|---|
-| Classic service worker | `importScripts("/lavaduct-page-bridge-bg.js");` after the worker's directive prologue, which `wireBackground` then hoists like any other target, giving `[shim, receiver, …, worker]`. Code placed ahead of `"use strict"` would turn the directive into a plain expression and cost the worker its strict mode (`directivePrologueEnd`) |
+| Classic service worker | `importScripts("/lavaduct-page-bridge-bg.js");` after the worker's directive prologue, which `wireBackground` then hoists like any other target, giving `[shim, receiver, …, worker]`. Code placed ahead of `"use strict"` would turn the directive into a plain expression and cost the worker its strict mode (`directivePrologueEnd`). A `"use strict"` without a semicolon still ends the prologue when a comment follows it on the same or the next line (`319a6ea`) |
 | Module service worker | An `import` of the receiver at the top of the worker, as a path relative to the worker's directory (`import "./lavaduct-page-bridge-bg.js";` for a worker at the root, `"../lavaduct-page-bridge-bg.js"` one level down); a module's imports run before its body |
 | `background.scripts` | Right after the shim, or first when the shim isn't there yet (`wireBackground` puts the shim ahead of it later) |
 | `background.page` | `<script src="/lavaduct-page-bridge-bg.js"></script>` at the top of `<head>` |
@@ -198,6 +202,11 @@ When the Chrome ID is known and the add-on's own pages frame a bridged site, `ap
 | `addon-id-derive.test.js` | `deriveAddonId` |
 | `input-extract.test.js` | The public key a CRX gains on extraction |
 | `input-stage.test.js` | A concrete `chrome-extension://<id>/` redirect URI left alone |
+| `oauth-bridge-firefox-match-patterns.test.js` | Port wildcards and Chrome-only schemes in `externally_connectable.matches` become patterns Firefox accepts, checked by a real install |
+| `oauth-bridge-directive-comment.test.js` | A semicolon-less `"use strict"` followed by a comment stays the worker's first statement |
+| `oauth-bridge-background-outside-stage.test.js` | A background path leading out of the staged directory is never written to |
+| `page-bridge-json-response.test.js` | An answer holding a function reaches the page without it; one JSON can't hold fails at once |
+| `firefox-page-bridge-onconnect.test.js` | The extension's `onConnect` listeners never see the relay's ports, in a sandbox and in a real Firefox |
 
 No unit test checks `deriveChromeId` against a known extension ID; `firefox-framed-site.test.js` only uses it to build its fixture.
 

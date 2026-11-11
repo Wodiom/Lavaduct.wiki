@@ -24,9 +24,9 @@ The shim was written for Firefox in `d8947c5`. The generator and the debug ring 
 | Existing `background.scripts` | Prepended once. When a manifest has both `scripts` and `service_worker`, `service_worker` is dropped, since Firefox prefers `scripts` and such a manifest was written with Firefox in mind | `wireBackground` | `80cda35` |
 | `background.page` | Treated like any other extension page | `injectShimIntoHtmlPages` | `18321aa` |
 | Content scripts | First file of every `content_scripts[].js` that runs in the isolated world. `world: "MAIN"` entries are skipped, because extension APIs don't exist in the page's world | `transformManifest` (`contentScriptPrepend`) | `5ef7a71` |
-| Extension pages | `<script src="/lavaduct-compat-shim.js"></script>` at the top of `<head>` in every `.html` and `.htm` file, nested directories included. The root-absolute `src` resolves from any depth | `injectShimIntoHtmlPages` | `18321aa`, simplified in `80cda35` |
+| Extension pages | `<script src="/lavaduct-compat-shim.js"></script>` at the top of `<head>` in every `.html` and `.htm` file, nested directories included. The root-absolute `src` resolves from any depth. A file with no doctype, `<html>`, `<head>`, `<body>` or `<script>` is a fragment the add-on inserts with `innerHTML`, not a page, and is left alone (`e6b2a9e`) | `injectShimIntoHtmlPages` | `18321aa`, simplified in `80cda35` |
 
-The shim has to run before the add-on's code. Some parts capture listeners as the add-on registers them (`runtime.onInstalled`, `action.onClicked`, `runtime.onMessage`), and others must exist when top-level code first looks for them (`ServiceWorkerGlobalScope`, `clients`, the enum objects). In a page, a classic script at the top of `<head>` runs before deferred and module scripts. `insertAtHeadStart` skips a `<head>` inside an HTML comment, where an injected script would never run, and in a page with no `<head>` tag it inserts after the doctype, because anything other than whitespace or comments ahead of `<!DOCTYPE html>` drops the page into quirks mode.
+The shim has to run before the add-on's code. Some parts capture listeners as the add-on registers them (`runtime.onInstalled`, `action.onClicked`, `runtime.onMessage`), and others must exist when top-level code first looks for them (`ServiceWorkerGlobalScope`, `clients`, the enum objects). In a page, a classic script at the top of `<head>` runs before deferred and module scripts. `insertAtHeadStart` skips a `<head>` inside an HTML comment, where an injected script would never run, and in a page with no `<head>` tag it inserts after the doctype, because anything other than whitespace or comments ahead of `<!DOCTYPE html>` drops the page into quirks mode. A page with neither gets the tag at the top, after a leading byte order mark, which only declares UTF-8 at the very start of the file (`101f9bb`). Pages are read and written as latin1, one character per byte, so a page in windows-1252 or another charset keeps its bytes; the tags looked for and the markup inserted are ASCII either way (`23b7d31`).
 
 The order inside `buildAddon` (`src/convert.ts`) matters in two places. The source rewrites run before the shim file exists, so the `chrome-extension:` scheme swap ([[Input Handling]]) never touches the shim, which carries `chrome-extension://` strings on purpose. And the page bridge adds its content-script entries after `transformManifest` has prepended the shim, so the bridge's relay runs without one ([[OAuth Bridge]]).
 
@@ -82,7 +82,7 @@ Every API surface the shim and its spliced parts touch. In the Kind column, back
 | `action.onClicked`, `browserAction.onClicked`: `addListener`, `removeListener` | wrap | Records the add-on's click listeners, which still go to Firefox, so a sidebar that opens on a tab without a panel can run them for that tab | Background | The manifest declares no side panel and the code sets one per tab | `332d83b` |
 | `runtime.onMessage`: `addListener`, `removeListener`, `hasListener` | wrap | Keeps messages carrying a shim key away from the add-on's listeners | Extension pages | A part that messages is in the build (tab panels, `chrome.debugger`) | `332d83b` (first in `c372485`) |
 | `chrome.offscreen`: `createDocument`, `closeDocument`, `hasDocument`, `Reason` | emulate | A hidden iframe in the event page | Background | A script names `offscreen` | `d8947c5` |
-| `runtime.getContexts` | wrap | Answers `OFFSCREEN_DOCUMENT` from the offscreen emulation; Firefox never sees that type | Extension pages | A script names `offscreen` | `4473416` |
+| `runtime.getContexts`, `runtime.ContextType.OFFSCREEN_DOCUMENT` | wrap; backfill for the enum member | Answers `OFFSCREEN_DOCUMENT` from the offscreen emulation, which Firefox never sees, and adds the member Firefox's `ContextType` lacks | Extension pages | A script names `offscreen` | `4473416`, `13ab7b0` |
 | `identity.getAuthToken`, `removeCachedAuthToken`, `clearAllCachedAuthTokens`, `getProfileUserInfo` | backfill | Google's token flow on `launchWebAuthFlow`, with a token cache ([[OAuth Bridge]]) | Contexts with `identity.launchWebAuthFlow` | Always | `d8947c5` |
 | `identity.onSignInChanged` | backfill | An event that never fires, so adding a listener doesn't throw | Same | Always | `d8947c5` |
 | `identity.AccountStatus`, `storage.AccessLevel` | backfill | Chrome's enum objects | Contexts with `identity` or `storage` | Always | `4473416` |
@@ -91,6 +91,10 @@ Every API surface the shim and its spliced parts touch. In the Kind column, back
 | `storage.session.setAccessLevel` | backfill | Settles, so code waiting on it carries on; access doesn't change | Contexts with `storage.session` | Always | `4473416` |
 | `storage.managed.get` | wrap | "Managed storage manifest not found" becomes `{}`, or the defaults passed in | Contexts with `storage.managed` | Always | `4473416` |
 | `window.chrome` | backfill | Puts the API on the content script's Xray view of `window` | Content scripts | Always | `4473416` |
+| `chrome` in a sandbox page | backfill | An empty object, as Chrome defines `window.chrome` on every page; no namespaces, so code testing for extension APIs still finds none | `moz-extension:` pages with neither `chrome` nor `browser` (manifest sandbox pages) | Always | `07b88a6` |
+| `permissions.contains`, `request`, `remove`, `getAll` | wrap | Answers for every permission the transform removes (`UNSUPPORTED_PERMISSIONS`) instead of letting Firefox throw on the unknown name: `true` when the Chrome manifest asked for it and the shim emulates it (`SHIMMED_PERMISSIONS`), else `false`. `request` forwards the rest in the same call, so Firefox keeps the user action it needs to prompt; `remove` answers `false`; `getAll` lists the emulated ones, as Chrome does. A call naming none of them reaches Firefox unchanged | Contexts with `permissions` | A script calls `permissions.*`; the conversion passes the Chrome manifest's permissions as `declaredPermissions` | `d809d50` |
+| `webRequest.<event>.addListener` | wrap | Drops `"extraHeaders"` from the extra-info spec, and leaves out a spec that is missing or empty, which `onErrorOccurred` refuses; the add-on's function passes through, so `removeListener` and `hasListener` keep working | Contexts with `webRequest` | A script names `"extraHeaders"` | `2156217`, `82860d9` |
+| `runtime.sendMessage`, `tabs.sendMessage`, `postMessage` on ports from `runtime.connect`, `tabs.connect`, `onConnect` and `onConnectExternal`, answers through `sendResponse` or a listener's promise | wrap | Firefox's structured clone is used for anything it can clone; on a clone error the call is made again with the message's JSON copy, the value Chrome delivers. Answers are checked with `structuredClone` before they go, because Firefox fails them silently. Listener wrappers are kept per add-on function, so `removeListener` and `hasListener` work and `return true` still keeps the channel open | Extension pages, content scripts | A script sends or listens for messages | `39a4079` |
 | `fetch` | wrap | `chrome://favicon/…` and `/_favicon/?pageUrl=…` return an icon; every other request goes to the native `fetch` untouched | All contexts | The code or CSS names favicon URLs | `d8947c5` |
 | `<img>` elements with favicon URLs | emulate | Show a generic globe, then the open tab's or the site's icon | Extension pages (as images are added), any document (on load error) | Same | `d8947c5` |
 | `tabs.create`, `tabs.update`, `windows.create` | wrap | Drop a `chrome://newtab` URL so Firefox opens its own new tab page | Contexts with those APIs | A script has a `chrome://newtab` literal | `c372485` |
@@ -119,7 +123,7 @@ The templates add a few more surfaces of their own, listed under [Templates that
 | `__sidePanelShim:event` | `localStorage` | sidePanel | The sidebar's opened and closed announcements |
 | `__sidePanelShim:tab:<tabId>` | `storage.session` | sidePanel | The panel URL each tab was given |
 | `__identityShimTokens` | `storage.session` | identity | Tokens keyed by their sorted scopes |
-| `__lavaductOffscreenDocument` | `storage.session` | offscreen | The open offscreen document's URL |
+| `__lavaductOffscreenDocument` | `storage.session`, or `localStorage` without the `storage` permission | offscreen | The open offscreen document's URL |
 | `__cdpEmulation:sessions` | `storage.session` | debugger | Attached tabs and the domains each has enabled |
 | `__viaduct_installed_version__` | `localStorage` (background) | onInstalled | The last version a temporary load reported |
 | `__viaduct_debug_log__` | `storage.local` | debug ring | The log |
@@ -167,7 +171,7 @@ Firefox runs a converted background as an event page, which is a real document, 
 - `closeDocument` removes the frame (or rejects with `No current offscreen document.`), `hasDocument` reports it, and `Reason` carries Chrome's 15 reason names.
 - The emulation exists only in the background page, and only when a script names `offscreen`.
 
-Firefox's `runtime.getContexts` has no `OFFSCREEN_DOCUMENT` context type and refuses a filter naming one, and extensions ask for that type to learn whether their offscreen document exists. The emulation records the document's URL in `storage.session` (`__lavaductOffscreenDocument`), and a new event page clears the record at start, since it has no frame whatever the last one had. A wrapper on `getContexts` in every extension page takes the type out of the filter Firefox sees, calls Firefox only when other types remain, and appends a context for the document (`contextId` and `documentId` `"offscreen-document"`, tab, window and frame IDs `-1`) when one is recorded and the rest of the filter matches it (`4473416`).
+Firefox's `runtime.getContexts` has no `OFFSCREEN_DOCUMENT` context type and refuses a filter naming one, and extensions ask for that type to learn whether their offscreen document exists. The emulation records the document's URL in `storage.session` (`__lavaductOffscreenDocument`), and a new event page clears the record at start, since it has no frame whatever the last one had. A wrapper on `getContexts` in every extension page takes the type out of the filter Firefox sees, calls Firefox only when other types remain, and appends a context for the document (`contextId` and `documentId` `"offscreen-document"`, tab, window and frame IDs `-1`) when one is recorded and the rest of the filter matches it (`4473416`). A boolean filter field such as `incognito` is matched exactly, so `{ incognito: true }` leaves the document out (`90cb8dd`). Firefox gives `storage.session` only to an add-on with the `storage` permission, which offscreen users often lack; there the background answers from memory and the record goes to `localStorage` under the same key, which every page of the add-on shares too. Before `6b34341`, `getContexts` threw in such an add-on.
 
 A background that was a service worker, and whose code uses `clients`, can also find the frame through `clients.matchAll()`, which lists every page of the add-on, frames included. Before `4473416` the offscreen emulation defined a `clients` global of its own that listed only the frame.
 
@@ -180,6 +184,7 @@ Firefox runs no background service worker for an add-on. `wireBackground` turns 
 - In a classic worker, the static `importScripts` targets are listed ahead of the worker, depth first so that a hoisted file's own imports come before it, and every call is replaced with `void 0`. `importScripts(chrome.runtime.getURL("js/a.js"))` counts as a static target resolved from the extension root (Wappalyzer), and so does a loop over a literal list (Zotero's `background-worker.js`). A call with a computed argument can't be resolved; for a webpack worker the bundle's async chunks are listed instead.
 - A module worker keeps `type: "module"` and nothing is hoisted. Module background scripts support static imports, and a module worker can't call `importScripts` at all.
 - No `importScripts` stub is defined, on purpose: one would break the common `typeof importScripts === "function"` test for running in a worker.
+- The worker path and its `importScripts` targets come from the untrusted manifest and code. A worker path that leads out of the staged add-on leaves the background untouched, and an `importScripts` target outside it is disabled in the worker but never read, hoisted or written (`insideStage`, `71a7015`).
 
 The rest of this section is shim code that makes the event page answer the way the worker's code expects. All of it is emitted only for a background that was a worker, and each part only when the bundle uses what it covers.
 
@@ -283,7 +288,7 @@ With messaging on, Chrome also gives the USER_SCRIPT world a `chrome.runtime` wi
 
 ### chrome://newtab
 
-`tabs.create`, `tabs.update` and `windows.create` refuse `chrome://` URLs in Firefox ("Illegal URL"). For a bundle that names Chrome's new tab page, the shim wraps the three so that URL is dropped from the arguments and Firefox opens its own new tab page, which those calls do when given no URL. In a `windows.create` URL list only the new tab entries go (`c372485`).
+`tabs.create`, `tabs.update` and `windows.create` refuse `chrome://` URLs in Firefox ("Illegal URL"). For a bundle that names Chrome's new tab page, the shim wraps the three so that URL is dropped from the arguments, and `tabs.create` and `windows.create` open Firefox's own new tab page, which they do when given no URL. In a `windows.create` URL list only the new tab entries go (`c372485`). `tabs.update` given no URL leaves the tab where it was, and Firefox refuses `about:newtab` and `about:home` there too, so `tabs.update(id, { url: "chrome://newtab" })` resolves without navigating.
 
 ### storage.session.setAccessLevel
 
@@ -344,7 +349,7 @@ A point or the focus inside an `<iframe>` continues in that frame, one hop per c
 | `Runtime` | `enable`, `disable`, `evaluate`, `callFunctionOn`, `getProperties`, `awaitPromise`, `releaseObject`, `releaseObjectGroup` | `cdpMain` in the page's world |
 | `Input` | `dispatchMouseEvent` (pressed, released, moved, wheel), `dispatchKeyEvent` (keyDown, rawKeyDown, char, keyUp), `insertText` | Synthetic DOM events from `cdpIsolated` |
 | `Network` | `enable` (honoring `maxPostDataSize`), `disable` | `webRequest` listeners, present while any session has Network on |
-| `DOM` | `getDocument`, `describeNode`, `querySelector`, `querySelectorAll`, `resolveNode`, `requestNode`, `getBoxModel`, `getContentQuads`, `scrollIntoViewIfNeeded`, `focus`, `getOuterHTML`, `getAttributes` | The page's DOM, through the registry |
+| `DOM` | `getDocument`, `describeNode` (depth 1 by default, as in Chrome), `querySelector`, `querySelectorAll`, `resolveNode`, `requestNode`, `getBoxModel`, `getContentQuads`, `scrollIntoViewIfNeeded`, `focus`, `getOuterHTML`, `getAttributes` | The page's DOM, through the registry |
 | `Emulation` | `setDeviceMetricsOverride` (only `deviceScaleFactor`, which sets the screenshot scale), `clearDeviceMetricsOverride` | Session state |
 | `Target` | `getTargets`, `getTargetInfo`, `createTarget`, `closeTarget`, `activateTarget` | `tabs`, `windows.create` |
 | `Accessibility` | `getFullAXTree` | Roles and names read from tags and ARIA attributes, up to 4,000 nodes |
@@ -362,7 +367,7 @@ Any other `enable` or `disable`, and the settings Firefox has no counterpart for
 | `Page.setBypassCSP` | Firefox can't lift a page's content security policy for add-ons |
 | `Fetch.enable` | Use webRequest instead |
 
-Anything else gets `'<method>' wasn't found`, code -32601.
+The refused methods are checked first, so an `enable` among them (`Fetch.enable`) is refused rather than taken as a no-op (`4784c3e`). Anything else gets `'<method>' wasn't found`, code -32601.
 
 ### Events
 
@@ -412,8 +417,8 @@ A converted add-on runs where its errors are hard to see: a suspended event page
 `--debug` sets `__SHIM_DEBUG__`, so the shim's own traces (`dbg()`) print to the console with a `[compat-shim]` prefix, and splices `debug-ring.js` in ahead of every other block. The ring:
 
 - turns each traced line into `{ t, ctx, msg }`, where `ctx` is `background` (the top-level background page), `page` (any other `moz-extension:` document) or `content`;
-- batches entries behind one timer that fires after a second, so logging can't hammer storage, and on each flush appends them to `storage.local` under `__viaduct_debug_log__`, keeping the last 2000;
-- records uncaught errors (`[uncaught] <message> @<file>:<line>:<col>`) and unhandled rejections on the global. An uncaught error in the add-on's script stops the rest of that script (a background stops registering its listeners, a content script never runs) and is otherwise the hardest thing to see;
+- batches entries behind one timer that fires after a second, so logging can't hammer storage, and on each flush appends them to `storage.local` under `__viaduct_debug_log__`, keeping the last 2000. One entry's text is cut to 4,000 characters with a `... [N more chars]` note, so a logged response body can't make every flush rewrite megabytes (`ea67172`);
+- records uncaught errors (`[uncaught] <message> @<file>:<line>:<col>`) and unhandled rejections on the global, in the background and extension pages. An uncaught error in the add-on's script stops the rest of that script (a background stops registering its listeners) and is otherwise the hardest thing to see. Content scripts are left out: there `self` is the web page's window, which hears the page's own errors and rejections, and Firefox never dispatches a content script's there, so every entry would be the site's (`9c9dcdf`);
 - copies `console.error` and `console.warn` calls (`[console.error] …`), where the add-on's own caught failures usually end up. `console.log` is left alone; the shim's traces go there and into the ring directly;
 - sets `globalThis.__pageBridgeDebug`, which the page bridge scripts check before they log.
 
@@ -521,7 +526,6 @@ See [[CLI Reference]].
 ## Where the docs and the code disagree
 
 - README drift: the README says the add-on's requests to the backends its CSP names carry its Chrome origin. The shim adds that rule only when the Chrome ID is known and the add-on already holds a declarativeNetRequest permission (`installBackendOrigin` returns early without `declarativeNetRequest.updateSessionRules`), and the conversion adds none for it.
-- The compat table predates `4473416`. Its `offscreen` entry says `runtime.getContexts()` doesn't list the document, and `OFFSCREEN_DOCUMENT` is reported as an unshimmed warning (`src/manifest/compat-data.ts`), which `test/manifest-compat-table.test.js` pins. The shim answers that filter for any add-on whose code names `offscreen`.
 - The `sidePanel` advice in the compat table and in the manifest analysis says `open()` outside a user action is refused. Since `332d83b` it resolves when the sidebar is already open in that window.
 - `debug-ring.js` says it lights up the page bridge scripts wherever the shim runs. The page-world half and the relay don't run with the shim (see the debug log caveats).
 

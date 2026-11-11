@@ -56,7 +56,7 @@ A Firefox add-on is identified by `browser_specific_settings.gecko.id`, and on A
 
 So one user always gets the same ID for the same extension, which makes a new conversion an update that keeps the installed add-on's storage, and two users never collide. A typical result is 50 characters, well inside AMO's 80.
 
-The salt file is written with an exclusive create (`wx`), so two first runs racing each other can't hand out different salts. If the file exists but doesn't hold a valid salt, the run fails rather than quietly creating a new one, because a new salt changes every derived ID and turns each future conversion into a separate add-on with empty storage. The error says to restore the file from a backup, or delete it to start over. For the same reason the suffix must never change after release; `src/name.ts` and `docs/design.md` both warn about it.
+The salt is written to a temp file and published with a hard link, which fails when the file already exists, so first runs racing each other share one salt and never read it half-written (`f3ad732`). An exclusive create (`wx`), used before and still the fallback on a file system without hard links, creates the file before writing it, and a racing run that read it in between failed with the restore-or-delete error. If the file exists but doesn't hold a valid salt, the run fails rather than quietly creating a new one, because a new salt changes every derived ID and turns each future conversion into a separate add-on with empty storage. The error says to restore the file from a backup, or delete it to start over. For the same reason the suffix must never change after release; `src/name.ts` and `docs/design.md` both warn about it.
 
 `isAmoAddonId()` is AMO's rule: at most 80 characters, either a `{UUID}` or an email-like `[A-Za-z0-9._-]*@[A-Za-z0-9._-]+`. `cli.ts` checks `--addon-id` against it before anything runs, and `signWithAmo()` checks again before uploading.
 
@@ -116,7 +116,8 @@ AMO's errors are Django REST Framework payloads: `{"detail": "..."}` or field na
 | Upload | 5xx, or no `uuid` | Throws (AMO-side failure) |
 | Validation | `valid: false` | Rejected; linter errors and warnings become report issues |
 | Validation | Not processed after 5 min | Throws: try again later |
-| Submit | 403 | Rejected: the ID belongs to another AMO account; use its credentials or pass a different `--addon-id` |
+| Submit | 403 with `is_disabled_by_mozilla: true` | Rejected: Mozilla disabled the add-on, so it takes no new versions; pass a new `--addon-id` (`8f31d17`) |
+| Submit | Other 403 | Rejected: the ID belongs to another AMO account; use its credentials or pass a different `--addon-id` |
 | Submit | 409 "already exists" / "uploaded before" | Bump the fourth component and resubmit |
 | Submit | 409 "duplicate add-on id" | Rejected: an add-on with that ID was deleted or blocked, and AMO never reuses the ID; pass a new `--addon-id` |
 | Submit | Other 4xx | Rejected with AMO's message |
@@ -124,9 +125,9 @@ AMO's errors are Django REST Framework payloads: `{"detail": "..."}` or field na
 | Poll | `file.status: "disabled"` | Rejected; the status URL has the reason |
 | Poll | 404 | Treated as "AMO no longer has this version" (see below) |
 | Poll | Other non-2xx | Throws |
-| Any request | Network failure | Throws "Couldn't reach AMO at …" with the underlying cause |
+| Any request | Network failure, including a connection dropped partway through a response | Throws "Couldn't reach AMO at …" with the underlying cause (`3a9c10d`). Nothing partial reaches the output or the cache. |
 
-A thrown error ends the run, but anything AMO accepted before that is still in `amo-pending.json`, so the next run resumes it.
+A thrown error ends the run, but anything AMO accepted before that is still in `amo-pending.json`, so the next run resumes it. The exception is a lost submit response: if AMO created the version but its answer never arrived, nothing was recorded, and the next run gets a 409 for that version and signs a bumped one instead.
 
 Beyond the protocol, Mozilla's policies apply. Unlisted add-ons are signed automatically, but they can be reviewed after signing, and a signed add-on can be disabled later. Obfuscated or minified code may be rejected, and from 2026-12-01 Mozilla requires the source code for machine-generated or minified code. Most Chrome Web Store extensions ship minified bundles, and lavaduct has no source to supply. That is what the one-time `POLICY_NOTICE` says, with a link to the [add-on policies](https://extensionworkshop.com/documentation/publish/add-on-policies/). The README adds that only extensions you may redistribute should be submitted.
 
@@ -159,6 +160,7 @@ AMO has two channels. Listed add-ons appear publicly on addons.mozilla.org, need
 | `addon-id-salt.json` | state | The per-user salt in derived IDs. Must not change. |
 | `amo-versions.json` | state | Every version submitted, per add-on ID. Kept when the add-on is uninstalled, because AMO never forgets a version. |
 | `amo-pending.json` | state | Submissions accepted but not yet signed |
+| `amo-state.lock` | state | A directory held while `amo-versions.json` or `amo-pending.json` is rewritten, so runs signing at the same time don't overwrite each other's records. A waiting run polls every 10 ms, and a lock older than 10 s is taken as left by a run that died and is removed (`8c5b600`). |
 | `amo-notice-shown.json` | state | When the policy notice was shown |
 | `amo-signed/<id>/<sha256>.xpi`, `.json` | cache | Signed files and the version AMO signed them as |
 
