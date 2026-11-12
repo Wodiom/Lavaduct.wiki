@@ -6,9 +6,9 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ---
 
-## Unreleased
+## v0.1.3, 2026-11-12
 
-The overnight half of the 2026-11-11 hunt, merged on 2026-11-12 from `hunt2/*` branches. Its slices converted about a hundred Chrome Web Store and corpus extensions in headless Firefox 160, drove Claude in Chrome's browser tools, ran every install route on Nightly, Developer Edition, Beta and ESR, and fuzzed the manifest transform with 664 manifests ([[Tested Extensions]]). Each fix has a regression test. None of this is released yet.
+The overnight half of the 2026-11-11 hunt, merged on 2026-11-12 from `hunt2/*` branches. Its slices converted about a hundred Chrome Web Store and corpus extensions in headless Firefox 160, drove Claude in Chrome's browser tools, ran every install route on Nightly, Developer Edition, Beta and ESR, and fuzzed the manifest transform with 664 manifests ([[Tested Extensions]]). Each fix has a regression test. CI then caught a Windows-only hang: `taskkill` can't close the headless Firefox the first-window test starts, so the test now kills the profile's lock holder instead (`3521f0b`).
 
 ### Converting
 
@@ -56,6 +56,7 @@ The overnight half of the 2026-11-11 hunt, merged on 2026-11-12 from `hunt2/*` b
 ### Tests
 
 - Select the sidebar test's tabs by ID (`dabda14`), and wait for the proxy and CustomEvent tests' pages to load instead of sleeping or polling a fixed number of times (`583975e`, `f29cef2`).
+- Stop the first-window test's headless Firefox on Windows by its lock holder (`3521f0b`).
 
 ---
 

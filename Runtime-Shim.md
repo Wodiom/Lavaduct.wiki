@@ -2,7 +2,7 @@
 
 The runtime shim is the script lavaduct loads ahead of an add-on's own code in its background, its content scripts and its extension pages. It covers the places where Firefox's extension API differs from Chrome's. Firefox already implements most of `chrome.*`, including the callback-style `chrome` namespace, blocking `webRequest`, `scripting` with `world: "MAIN"` and declarativeNetRequest, so this shim is far smaller than aqueduct's Safari one. Most of it defines members Firefox lacks. A few parts emulate whole APIs on top of the ones Firefox has: `chrome.sidePanel`, `chrome.offscreen`, `chrome.debugger`, `proxy.settings`, `chrome.declarativeContent`, `storage.session` outside the background, and the messaging and lifecycle of a background that used to be a service worker.
 
-Everything on this page shipped in v0.1.0 unless its commit is one of the November 2026 hunt's, which are unreleased. The commit hashes point at the change that introduced each behavior (`git show <hash>` tells the story); [[Release History]] has the release view.
+Everything on this page shipped in v0.1.0 unless its commit is one of the November 2026 hunts', which shipped in v0.1.2 and v0.1.3. The commit hashes point at the change that introduced each behavior (`git show <hash>` tells the story); [[Release History]] has the release view.
 
 ## Files
 
