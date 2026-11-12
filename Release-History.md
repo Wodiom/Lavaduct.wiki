@@ -8,7 +8,52 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ## Unreleased
 
-Nothing yet. `main` is at the `v0.1.2` tag.
+The overnight half of the 2026-11-11 hunt, merged on 2026-11-12 from `hunt2/*` branches. Its slices converted about a hundred Chrome Web Store and corpus extensions in headless Firefox 160, drove Claude in Chrome's browser tools, ran every install route on Nightly, Developer Edition, Beta and ESR, and fuzzed the manifest transform with 664 manifests ([[Tested Extensions]]). Each fix has a regression test. None of this is released yet.
+
+### Converting
+
+- Write the default port after a CSP wildcard host that a path follows (`0ef0348`), Chrome's MV3 `extension_pages` default when a manifest has none (`84661ba`), and remove localhost script sources an installed Firefox drops the whole policy over (`3a32c9e`). See [[Firefox Quirks]] K5, B12, B13.
+- Rewrite an omnibox keyword with whitespace or a colon (`d66251f`), remove reserved commands Chrome ignores (`850e636`), and drop a `strict_max_version` below the minimum (`8fbfd2e`). See B14 to B16.
+- Rewrite locale catalogs Firefox can't parse as plain JSON (`2b15e7c`), leave out locale folders without a catalog (`eb3cb66`), and spell manifest paths the way the files are named (`31559d6`). See B17, B18, B20.
+- Give the page action and the sidebar the add-on's icons (`91fc132`), and claim placeholder icons only when they are written (`b1e5190`). See B19.
+- Leave out static DNR domains that are no host name (`0ab7cf8`). See I12.
+- Leave keys, `.env` files, npm credentials and editor folders out of the staged add-on (`7246548`), and a signed `.xpi`'s `META-INF` and `mozilla-recommendation.json` (`8ded232`).
+- Refuse archives that declare more than 2 GiB, more than 65,535 entries, or entries sharing their data (`9e57b04`).
+- Correct a worker's background checks in its hoisted scripts and chunks (`b945d78`), also inside function bodies with blocks of their own (`5474479`); drop `self.window = self` from a module worker's imports (`5a74ca5`); list only the webpack chunks the worker's filename function names (`805c18f`). See A3, A5, A9.
+- Send a `runtime.id` referer header as the Chrome origin (`f7b0a2b`). See D8.
+- Name the reasons when every address of a download host refuses the connection (`d825fff`).
+
+### Analysis
+
+- Put the DNR rules Firefox won't take and the files staging missed into the analysis and the report (`a550013`), and flag text files of 5 MiB or more (`acc9489`).
+- Stop reporting features as shimmed in a build without the shim or the page bridge (`27702cd`), warning about timers in an MV2 persistent background (`f0d3fc8`), and following symlinks out of the input (`a431c47`).
+- Warn about `importScripts` called through `apply`, `call` or an alias (`3f95131`).
+
+### The shim and the bridges
+
+- Service worker emulation: fire `install` and `activate` and give the worker `skipWaiting` (`e88cb75`); give pages the worker as their `controller` (`197b19b`); give a minified worker its activated state even with web push code (`e19fe9c`); give `getManifest()` the worker's `service_worker` (`63b1c54`); let the worker assign its own `localStorage` (`78b1480`). See A7, A8, A12 to A14.
+- Emulate Chrome's `proxy.settings` on `proxy.onRequest` (`d41cded`), refuse a PAC config a Firefox before 154 can't run (`e55925e`), and resolve a page's `set()` only once the background routes with it (`6d28b49`). See F13.
+- Emulate `chrome.declarativeContent` (`e3ea558`), and define `chrome.sidePanel` only for add-ons that asked for a side panel (`2e552c1`). See F20, G2.
+- Give content scripts and framed pages the session area once the add-on opens it (`28fdbcd`). See F5.
+- Store functions and URLs the way Chrome's `storage.set` does (`b058e85`), and values held in getters (`6639665`). See F12, F22.
+- Answer Chrome's callback on promise-only methods (`45d8ff5`), resolve a relative `import()` in registered user-script code against the add-on (`6b80f0b`), leave out a listener filter passed as `false` (`6cb88a9`), give an MV3 add-on's Firefox branch `browserAction` (`c87e1db`), map the `browser_action` menu context to `action` (`8dc99c2`), and open tabs in the default cookie store without the `cookies` permission (`37529a8`). See F14 to F18, F21.
+- Put the shim first in content scripts injected or registered at runtime (`839aea3`). See F19.
+- Parse `json()` bodies in a content script's own realm (`e92b14c`), and clone a content script's `CustomEvent` detail for the page (`d0515d8`). See J6, J7.
+- Open Firefox's shortcuts page for `chrome://extensions/shortcuts` and the add-on's own new tab page for `chrome://newtab` (`3bc0921`); add `CHROME_UPDATE` to `runtime.OnInstalledReason` (`d483d9f`). See D6, F4.
+- DNR at runtime: give rules that name the add-on's own ID its pages' host (`fadaefb`), leave out domains that are no host name (`50da451`), and keep lavaduct's own session rules out of `getSessionRules` and `removeRuleIds` (`d6817fb`). See I11, I12.
+- Give every request the add-on makes where it has host access its Chrome origin, not just its CSP hosts (`a2ec0f7`). See D4.
+- Page bridge: keep extensions `externally_connectable` doesn't list away from `onMessageExternal` (`b6b4b0c`), and wait for a page's answer as long as the listener holds it (`a6f7155`). See E10, E11.
+- `chrome.debugger`: hold an attached tab's documents until the hooks are in, so dialogs and console calls during load are reported (`fc77f0c`). See H5.
+- Debug log: keep the console tee working after LavaMoat scuttles `console` (`c805fe6`).
+
+### Signing and installing
+
+- Stop the amo route before uploading a text file AMO refuses (`acc9489`).
+- Restart a Firefox that started before signature checks were turned off (`ce7a304`), refuse a profile a newer Firefox ran last before starting Firefox on it (`a8fefad`), start the Firefox `--firefox` picks instead of joining another install's (`f565322`), and wait for Firefox's first window before installing temporarily (`81b1ae3`). See L12, L15, M5, M8.
+
+### Tests
+
+- Select the sidebar test's tabs by ID (`dabda14`), and wait for the proxy and CustomEvent tests' pages to load instead of sleeping or polling a fixed number of times (`583975e`, `f29cef2`).
 
 ---
 

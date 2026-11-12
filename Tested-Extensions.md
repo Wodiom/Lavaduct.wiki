@@ -125,7 +125,7 @@ Keep these in mind when reading the rows:
 
 Part of the 2026-11-11 bug hunt. Eighteen Chrome Web Store extensions, picked to cover features the October round didn't (an offscreen document, a side panel, a DNR-heavy blocker, sandbox pages, ES-module workers, native messaging, identity, wasm), were converted with `--debug` and loaded temporarily over the devtools server into a fresh headless release Firefox 159.0.1 on macOS, one throwaway profile each. The run opened each add-on's popup, options, sidebar and override pages as tabs, opened the real sidebar, loaded a Wikipedia article, collected every console error naming the add-on, and read the `--debug` log back with `--logs` while Firefox ran. The same caveats as October apply: popups were opened as tabs, nothing behind a login was exercised, and no keystrokes, context-menu clicks or devtools panels were driven.
 
-The first pass ran v0.1.1 and found seven lavaduct bugs. They were fixed on the hunt's branches (see [[Release History]], Unreleased), and the affected extensions were converted and run again from the merged `main`. All 18 installed and stayed enabled both times.
+The first pass ran v0.1.1 and found seven lavaduct bugs. They were fixed on the hunt's branches and shipped in v0.1.2 (see [[Release History]]), and the affected extensions were converted and run again from the merged `main`. All 18 installed and stayed enabled both times. Rows the overnight round re-tested say so.
 
 | Extension | Version | Status | What the round saw | Needed |
 |---|---|---|---|---|
