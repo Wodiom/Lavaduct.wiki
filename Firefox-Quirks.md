@@ -630,6 +630,18 @@ Until `a2ec0f7` the rule only covered the hosts the add-on's CSP `connect-src` n
 
 **Tests.** `test/stage-runtime-id-origin-header.test.js`.
 
+### D9. A selector built from `runtime.id` doesn't parse
+
+**Firefox.** A Chrome ID is 32 letters, a valid CSS identifier, so Chrome code puts `chrome.runtime.id` in selectors unquoted: `[data-extension-id=" + id + "]`, `"#" + id`, `"." + id`. Firefox's `runtime.id` for a converted add-on is `<chromeId>.<salt>@lavaduct`, whose `.` and `@` make the same selector throw a SyntaxError.
+
+**Symptom.** Hypothesis's injected `boot.js` looks for `script.js-hypothesis-config[data-extension-id=<id>]`, threw there, and never injected the sidebar, on any page. The exception also hid itself: when a file injected with `scripting.executeScript` throws an error object Firefox can't structured-clone, here a `DOMException`, `executeScript` rejects with "Script '<last file>' result is non-structured-clonable data" instead of the real error (`handleActorExecute` in `ExtensionContent.sys.mjs`). Hypothesis only reached that code once `839aea3` gave its injected file a `window.chrome` (F19); before that it skipped reading the ID. A sweep of the extensions that worked at v0.1.2 against `main` caught the regression, and a bisect named `839aea3`.
+
+**Workaround.** For an add-on whose code reads `runtime.id` and calls a selector method, the shim wraps `querySelector` and `querySelectorAll` on `Document`, `DocumentFragment` and `Element`, and `matches`, `closest` and `webkitMatchesSelector` on `Element`. A call that throws a SyntaxError is retried once with the add-on's ID quoted where it is an attribute value and escaped after `#` or `.`. If the retry fails too, the original error is thrown. Selectors that parse never reach the retry. In a content script the wrappers sit on its Xrays of the prototypes, so the page never sees them. Nothing happens when the ID is already a CSS identifier.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installOwnIdSelectors`; gates `RUNTIME_ID_RE` and `SELECTOR_CALL_RE` in `src/runtime/shim.ts` (CONFIG `ownIdSelectors`). Commit `aaea09f`.
+
+**Tests.** `test/shim-own-id-selector.test.js`. Live: `test/firefox-own-id-selector.test.js` ("a file the add-on injects finds elements by runtime.id in an unquoted selector").
+
 ---
 
 ## E. Messaging
