@@ -111,6 +111,7 @@ AMO's errors are Django REST Framework payloads: `{"detail": "..."}` or field na
 | Where | AMO's answer | What lavaduct does |
 |---|---|---|
 | Before upload | ID not `{UUID}` or `name@domain`, or over 80 characters | Rejected locally with the format rule |
+| Before upload | A `.js`, `.mjs`, `.jsm`, `.html`, `.htm`, `.json`, `.properties`, `.ftl` or `.dtd` file of 5 MiB or more in the staged add-on, which addons-linter refuses as `FILE_TOO_LARGE` | Stops with exit 1 and uploads nothing, even with `--force` (`acc9489`, `test/amo-text-file-too-large.test.js`). LastPass, Loom and Honey ship such bundles; use the unsigned or temporary route |
 | Upload | 401 | Rejected; check key, secret and system clock |
 | Upload | Other 4xx | Rejected with AMO's message |
 | Upload | 5xx, or no `uuid` | Throws (AMO-side failure) |
