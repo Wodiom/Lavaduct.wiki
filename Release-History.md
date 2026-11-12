@@ -28,6 +28,7 @@ The overnight half of the 2026-11-11 hunt, merged on 2026-11-12 from `hunt2/*` b
 - Put the DNR rules Firefox won't take and the files staging missed into the analysis and the report (`a550013`), and flag text files of 5 MiB or more (`acc9489`).
 - Stop reporting features as shimmed in a build without the shim or the page bridge (`27702cd`), warning about timers in an MV2 persistent background (`f0d3fc8`), and following symlinks out of the input (`a431c47`).
 - Warn about `importScripts` called through `apply`, `call` or an alias (`3f95131`).
+- Stop warning that any add-on may message one whose `externally_connectable` lists IDs, which the shim now enforces; the old warning stays for `--no-shim` (`1c577a3`).
 
 ### The shim and the bridges
 

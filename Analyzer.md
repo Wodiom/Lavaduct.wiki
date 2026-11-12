@@ -100,7 +100,7 @@ The counts are disjoint: an issue that is both counts as shimmed (`printIssues()
 | MV3 search engine `favicon_url` is a web address | info | auto-fixed | Same, for Firefox's MV3 schema. | `a9d5aeb` |
 | `author` is an object | info | auto-fixed | Turned into a string. | `a9d5aeb` |
 | `externally_connectable.matches` | info | shimmed | Relayed by the page bridge; `runtime.connect` ports never connect. | `5ef7a71` |
-| `externally_connectable.ids` (other than `*`) | warning | | Those extensions have other IDs in Firefox. The message still says any add-on can message this one, which `b6b4b0c` made untrue: the shim lets through only the senders `ids` lists ([[OAuth Bridge]]). | `5ef7a71` |
+| `externally_connectable.ids` (other than `*`) | warning | | The shim keeps other add-ons out and lets a listed extension through only when lavaduct converted it too, since its Firefox build has another ID. Under `--no-shim` the warning says any add-on may message this one (`test/analyze-external-ids-claim.test.js`). | `5ef7a71`, `1c577a3` |
 | `nativeMessaging` permission | warning | | Firefox reads host manifests from its own locations and they must name the add-on ID. The fix text points at `--install`/`--native-hosts`. | `5ef7a71`, `3207f90` |
 | Shortcut Firefox would refuse (`analyzeCommands`) | warning | auto-fixed | One per platform chord. The chord is removed, the command kept. | `5ef7a71` |
 | `chrome_url_overrides` other than `newtab` | warning | auto-fixed | Firefox only lets add-ons replace the new tab page and refuses the whole add-on over the others, so they are removed. | `5ef7a71`, `053f6e1` |
