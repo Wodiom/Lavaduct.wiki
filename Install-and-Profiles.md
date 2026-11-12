@@ -45,8 +45,9 @@ Every OS-specific decision goes through the `Platform` object in `platform/index
 | Firefox native host manifests | `~/Library/Application Support/Mozilla/NativeMessagingHosts` | Registry `HKCU\Software\Mozilla\NativeMessagingHosts\<name>` pointing at a file in the state dir | `~/.mozilla/native-messaging-hosts` |
 | State dir | `~/Library/Application Support/lavaduct` | `%APPDATA%\lavaduct` | `$XDG_CONFIG_HOME/lavaduct` (`~/.config/lavaduct`) |
 | Cache dir (signed `.xpi`s) | `<state>/cache` | `<state>\cache` | `$XDG_CACHE_HOME/lavaduct` (`~/.cache/lavaduct`) |
+| Process age (`processAgeMs`) | `ps -o etime=` | PowerShell `Get-CimInstance Win32_Process`, its `CreationDate` | `ps -o etime=` |
 
-`LAVADUCT_STATE_DIR` and `LAVADUCT_CACHE_DIR` override the last two rows (`src/state.ts`); the tests use them to stay out of the real user directories.
+`LAVADUCT_STATE_DIR` and `LAVADUCT_CACHE_DIR` override the state and cache rows (`src/state.ts`); the tests use them to stay out of the real user directories.
 
 ---
 
@@ -72,7 +73,9 @@ The channel can't come from `defaults/pref/channel-prefs.js` because macOS build
 
 - No selector: the `release` channel if installed, otherwise the first install found. On Linux that means `PATH` order, then snap, then Flatpak.
 - A channel name, with aliases: `stable` → `release`; `dev`, `devedition`, `developer`, `developer-edition` → `aurora`.
-- Anything else is treated as a path via `platform.candidateFromPath()`. A path outside the discovered set is accepted as long as it holds a readable `omni.ja`.
+- Anything else is treated as a path via `platform.candidateFromPath()`. A path outside the discovered set is accepted as long as it holds a readable `omni.ja`. On macOS the `.app`, its `Contents/MacOS` folder or the binary all work.
+
+A channel name only finds installs discovery found. On macOS that is `/Applications`, `~/Applications` and what Spotlight indexes, so a Nightly unpacked into `/tmp` or another unindexed folder needs its path.
 
 `findFirefox()` in `convert.ts` throws `noFirefoxMessage()` when nothing matches; `--doctor` prints the same text.
 
@@ -118,6 +121,8 @@ On Linux the root moved in Firefox 147: `linuxProfileRoot()` uses `~/.mozilla/fi
 
 The temporary route turns on remote debugging in whatever profile it uses. To keep that out of the user's own profiles, `planRoute()` sends a temporary install without `--profile` to `dedicatedProfile()`: `<state dir>/profiles/lavaduct`. Snap and Flatpak Firefox can't reach the hidden state directory, so for them it is `lavaduct-profile` inside the sandbox's writable folder (`~/snap/firefox/common` or `~/.var/app/org.mozilla.firefox`) (`cfeb7e4`). The folder is created empty, and Firefox fills it on first launch.
 
+Every Firefox install shares that one profile, and Firefox refuses a profile a newer version ran last: it records the version in `compatibility.ini` (`LastVersion`), and with no window it prints "This profile was last used with a newer version of this application" and exits, or stays up without starting. Before `a8fefad` a temporary install with release after one with Nightly, or with ESR after release, waited 30 seconds and failed with "connect ENOENT". Now, before lavaduct starts Firefox on any profile (route planning for a profile nobody has open, the temporary route's start, the unsigned route's restart, `--uninstall`), `profileDowngradeProblem()` reads `LastVersion` and stops at once naming both versions, unless `MOZ_ALLOW_DOWNGRADE` is set. Joining a Firefox that already has the profile open is still allowed. Use the newer Firefox, pass another `--profile`, or delete `<state dir>/profiles/lavaduct` to start fresh ([[Firefox Quirks]] L15).
+
 The other commands default to the install's default profile, not the dedicated one. To read the log of a temporarily installed add-on, pass `--profile lavaduct` to `--logs` and give the add-on's ID rather than its name: temporary add-ons never appear in `extensions.json`, so `--logs` can't look them up by name.
 
 ---
@@ -148,7 +153,7 @@ The run prints `Signing (<route>): <reason>`.
 
 `installByPrompt()` hands the `.xpi` to Firefox and lets Firefox's own install prompt do the work. The user clicks Add. No automation protocol is involved.
 
-For `unsigned`, `allowUnsignedInProfile()` writes `user_pref("xpinstall.signatures.required", false);` into the profile's `user.js`. Firefox reads `user.js` only at startup, so when the pref is new and the profile is open, lavaduct quits that Firefox (`quitFirefoxForProfile`) and lets the next step start it again. With `--no-firefox-restart` or `--no-launch` it leaves Firefox alone, says what is left to do, and reports the install as skipped.
+For `unsigned`, `allowUnsignedInProfile()` writes `user_pref("xpinstall.signatures.required", false);` into the profile's `user.js`. Firefox reads `user.js` only at startup, so when the pref is new and the profile is open, lavaduct quits that Firefox (`quitFirefoxForProfile`) and lets the next step start it again. It also restarts a Firefox that started before `user.js` was last written, even when the pref was already there, by comparing the file's modification time with the process's age (`startedBeforeUserJs`, `ce7a304`). Without that, a second run after `--no-firefox-restart` found the pref, printed "Installed", and Firefox refused the unsigned add-on ([[Firefox Quirks]] L12). With `--no-firefox-restart` or `--no-launch` it leaves Firefox alone, says what is left to do, and reports the install as skipped.
 
 `setUserPrefs()` (`install.ts`) is the shared writer. It replaces any line that already sets one of the prefs (`user_pref`, `pref` or `sticky_pref`), drops duplicates, keeps every other line, keeps the file's line endings, and only writes when the text changed. `changed: true` is how callers know a running Firefox needs a restart. It started as a single-pref function and was generalized when the temporary route needed four devtools prefs (`2f42a38`). A pref line that starts inside a `/* … */` block is left alone and the live value goes on a new line, because Firefox's pref parser skips the block; hardening templates such as arkenfox park prefs that way. The rule-limit check reads those lines the same way (`1a21bc5`).
 
@@ -185,10 +190,10 @@ The first implementation used WebDriver BiDi's `webExtension.install`. Firefox s
 
 Steps:
 
-1. If a Firefox started by an earlier temporary install still has the profile open, `RdpSession.attach()` finds its address in `<profile>/lavaduct-debugger.json` and connects. The new add-on loads next to the old ones; restarting would drop them.
+1. If a Firefox started by an earlier temporary install still has the profile open, `RdpSession.attach()` finds its address in `<profile>/lavaduct-debugger.json` and connects. The new add-on loads next to the old ones; restarting would drop them. When `--firefox` names another install than the one holding the profile, lavaduct says "<profile> is open in the Firefox at <exe>, not the one --firefox picks." and restarts the profile in the requested install instead, or refuses under `--no-firefox-restart`. Before `f565322` it joined whichever Firefox had the profile, so `--firefox nightly` could load the add-on into release.
 2. Otherwise, if the profile is open in some other Firefox, lavaduct quits it (or refuses under `--no-firefox-restart`).
 3. `enableDebuggerServerInProfile()` writes `DEBUGGER_SERVER_PREFS` into `user.js` and the run lists them.
-4. `RdpSession.start()` claims a fresh address, launches Firefox with `--start-debugger-server <address> --profile <path>`, and retries connecting every 100 ms for up to 30 s. An exit code of 0 doesn't end the wait, because Firefox sometimes restarts itself in a new process.
+4. `RdpSession.start()` claims a fresh address, launches Firefox with `--start-debugger-server <address> --profile <path>`, and retries connecting every 100 ms for up to 30 s. An exit code of 0 doesn't end the wait, because Firefox sometimes restarts itself in a new process. Firefox starts its devtools server before it opens its first window, so `start()` then waits, within the same 30 s, until `listTabs` returns a tab (`waitForBrowserWindow`, `81b1ae3`). An add-on installed before that has no window to open its welcome tab in ([[Firefox Quirks]] M8).
 5. `getRoot` returns the `addonsActor`; `installTemporaryAddon { addonPath, openDevTools: false }` loads the folder and replies with the add-on ID. lavaduct warns if that ID differs from the one it wrote.
 6. The session disconnects. Firefox and its server keep running.
 
@@ -217,11 +222,11 @@ The devtools server asks for no credentials, and anything that connects gets ful
 
 The design and its security reasoning are written up in `docs/design.md` (`8f3334a`).
 
-### Storage is not kept
+### Storage is kept across a restart
 
-lavaduct does not set `extensions.webextensions.keepStorageOnUninstall` or `extensions.webextensions.keepUuidOnUninstall`; nothing under `src/` mentions them. Firefox removes a temporary add-on when it quits, and without those two prefs it also clears the add-on's `storage.local` and forgets its internal UUID ([MDN](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/storage/local), [Extension Workshop](https://extensionworkshop.com/documentation/develop/testing-persistent-and-restart-features/)). So when the add-on is loaded again after a restart, it starts with empty storage and the user has to sign in again. The only place the prefs appear in the repo is the captured test profile, `test/fixtures/storage/profile/prefs.js` (`02452dd`), which came from a Firefox where they were set.
+lavaduct doesn't set `extensions.webextensions.keepStorageOnUninstall` or `keepUuidOnUninstall`, and doesn't need to. At shutdown Firefox removes temporary add-ons through `BootstrapScope.uninstall()`, which never fires AddonManager's `onUninstalled`, so `Extension.clearOnUninstall` doesn't run: the UUID stays in `extensions.webextensions.uuids` and both storage folders remain ([[Firefox Quirks]] M7). Loading the add-on again after a restart gets the same `moz-extension://` UUID and its data, so a sign-in usually survives, and the shim's repeat-install correction reports the reload as `chrome_update`. This was seen on release 160, Beta 161, Developer Edition 161 and Nightly 162 in the November 2026 hunt; MDN and Extension Workshop describe the storage as cleared, which isn't what these releases do. Removing the add-on in about:debugging is a real uninstall and should clear it, but that wasn't tested. The captured test profile, `test/fixtures/storage/profile/prefs.js` (`02452dd`), sets the two prefs anyway.
 
-This also limits `--logs` for temporary installs. The log can be read while the Firefox that loaded the add-on is still running and has saved its prefs, since the UUID lookup reads `prefs.js`. Once that Firefox quits, the UUID entry and the storage are gone. The comment above `printLogs()` in `src/cli.ts` says a temporary add-on's "storage stays", which only holds until then.
+The same goes for `--logs`: the UUID lookup reads `prefs.js`, and both the entry and the log are still there after the Firefox that loaded the add-on quits. `--logs` after a quit printed the entry. The exception is `--headless`, whose Firefox quits right after loading the add-on, before the ring's first write.
 
 ### --headless
 
