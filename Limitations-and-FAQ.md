@@ -22,7 +22,11 @@ If a symptom here matches yours, it's working as designed. Read the remedy befor
   - [11. What the service worker emulation can't do](#11-what-the-service-worker-emulation-cant-do)
   - [12. APIs Firefox doesn't have](#12-apis-firefox-doesnt-have)
   - [13. Android, snap and Flatpak](#13-android-snap-and-flatpak)
-  - [14. What hasn't been proven yet](#14-what-hasnt-been-proven-yet)
+  - [14. Add-ons that take their own Firefox branch](#14-add-ons-that-take-their-own-firefox-branch)
+  - [15. Content scripts live beside the page, not in their own world](#15-content-scripts-live-beside-the-page-not-in-their-own-world)
+  - [16. Proxy add-ons](#16-proxy-add-ons)
+  - [17. Smaller conversion edges](#17-smaller-conversion-edges)
+  - [18. What hasn't been proven yet](#18-what-hasnt-been-proven-yet)
 - [Requirements](#requirements)
 - [FAQ](#faq)
 - [Filing an issue](#filing-an-issue)
@@ -51,6 +55,7 @@ Each entry says what breaks, why, and what you can do about it.
 - AMO takes about ten submissions an hour, never accepts a version number twice for the same add-on, and gives an add-on ID to whoever submits it first.
 - AMO asks new add-ons for `data_collection_permissions`, which only the extension's author can answer truthfully.
 - As of late October 2026, AMO answers 404 when a client polls an unlisted version for its signing status ([web-ext#3913](https://github.com/mozilla/web-ext/issues/3913)).
+- AMO's validator refuses a `.js`, `.json`, `.html` or other text file of 5 MiB or more. LastPass, Loom and Honey ship bundles that size. lavaduct doesn't split bundles, so the amo route stops before uploading anything ([[AMO Signing]]); use the unsigned route (Nightly, Developer Edition, ESR) or the temporary one.
 
 **Why.** These are AMO's rules and AMO's servers.
 
@@ -64,7 +69,7 @@ Each entry says what breaks, why, and what you can do about it.
 
 **What you can do.** Keep the output folder while Firefox runs, and use limitation 1's options for something permanent. Know what the route turns on: whatever connects to the devtools server controls that Firefox completely, and it asks for no password. On macOS and Linux it listens on a socket in a folder only you can open. On Windows Firefox can only listen on a local TCP port, which other programs on the computer can reach while that Firefox runs. That's why the route uses its own `lavaduct` profile by default instead of yours.
 
-Firefox also fires `runtime.onInstalled` with `reason: "install"` on every temporary load. The shim turns a repeat into an update, but only when the profile keeps a removed add-on's storage between loads, which lavaduct doesn't arrange. Expect a first-run page on each load otherwise ([[Firefox Quirks]] A11).
+Firefox also fires `runtime.onInstalled` with `reason: "install"` on every temporary load. The shim turns a repeat into an update. Firefox keeps a temporary add-on's storage and internal UUID when it quits, so this works across restarts too, and the add-on's data, a sign-in included, is still there when it's loaded again ([[Firefox Quirks]] A11, M7).
 
 ### 4. The sidebar isn't Chrome's side panel
 
@@ -86,7 +91,8 @@ Firefox also fires `runtime.onInstalled` with `reason: "install"` on every tempo
 - Input is synthetic: `isTrusted` is false and there's no user activation, so a `window.open` triggered by a "click" is blocked by the popup blocker.
 - On a page whose CSP forbids `eval`, evaluating code fails.
 - Response bodies aren't available, and evaluation, DOM access and console capture stay in the top frame.
-- Dialogs are answered in the page (`confirm` returns true) before the client can choose.
+- Dialogs are answered in the page (`confirm` returns true) before the client can choose. Dialogs a page opens while it loads are caught too, but only in documents that come from the network; `about:blank`, `srcdoc` and `data:` documents get the hooks after their first scripts ran.
+- A "Leave site?" (`beforeunload`) check never stops a navigation the client starts. Typing through the emulation gives the page no user activation, so Firefox skips the prompt and navigates, and unsaved input is lost. In Chrome the same typing counts as user input, and Claude in Chrome's navigate tool reports "Navigation was blocked by a Leave site? dialog". If a person has interacted with the page, Firefox shows its own prompt instead, which the emulation doesn't report.
 - Pages Firefox protects from all add-ons (addons.mozilla.org among them) can't be attached.
 - Some commands have no Firefox counterpart at all; the list is in [[Firefox Quirks]] H8.
 - The emulation needs access to every site, so the converted add-on asks for `<all_urls>`.
@@ -97,11 +103,13 @@ Firefox also fires `runtime.onInstalled` with `reason: "install"` on every tempo
 
 ### 6. Some declarativeNetRequest rules can't be kept
 
-**What breaks.** Rules conditioned on response headers or top domains, rules whose only resource types are `webbundle` or `webtransport`, and rules whose `regexFilter` needs RE2 syntax are dropped with a note. A rule the extension adds at runtime with a `data:` redirect is left out, since no file can be written then. Firefox enables at most 20 static rulesets and 1,000 regex rules per add-on.
+**What breaks.** Rules conditioned on response headers or top domains, rules whose only resource types are `webbundle` or `webtransport`, and rules whose `regexFilter` needs RE2 syntax are dropped with a note. A rule the extension adds at runtime with a `data:` redirect is left out, since no file can be written then. Domain entries that are no host name (`<id>@lavaduct*`, a partial IP) are left out, and a rule that names only such domains goes with them. Firefox enables at most 20 static rulesets (Chrome allows 50) and 1,000 regex rules per add-on. Firefox 160's DNR code is unchanged from 159's, so none of this moved in that release. `declarativeNetRequest.getMatchedRules` doesn't exist in Firefox.
+
+A `regexFilter` that uses RE2 syntax JavaScript also parses, but differently, is kept and matches something else in Firefox: `\A` and `\z` (a literal `A` and `z` there), POSIX classes such as `[[:alpha:]]`, `\pL` and `\Q…\E`. Firefox compiles `regexFilter` as a JavaScript RegExp without the `u` flag and accepts these without a word. None of the large rulesets checked (uBlock Origin Lite, AdBlock, Adblock Plus, AdGuard, Privacy Badger) use them. A redirect `transform` with `scheme: "chrome-extension"` or `"ftp"`, which Chrome accepts, is dropped by Firefox, which takes `http`, `https` and `moz-extension`.
 
 **Why.** Firefox lacks those conditions and types, compiles patterns as JavaScript regular expressions, and refuses `data:` redirect targets ([bug 1622986](https://bugzilla.mozilla.org/show_bug.cgi?id=1622986)). Static `data:` redirects are rewritten to files in the add-on, which covers ad blockers' stand-in resources.
 
-**What you can do.** Read the DNR warnings the conversion prints to see what was dropped and which rulesets won't load. For the 30,000-rule static quota, lavaduct raises `extensions.dnr.guaranteed_minimum_static_rules` to 330,000 in the profile when the add-on needs it. That raises the limit for every add-on in that profile, and a higher value you set yourself stays.
+**What you can do.** Read the DNR warnings the conversion prints, or `--analyze --json`, to see what was dropped and which rulesets won't load. For the 30,000-rule static quota, lavaduct raises `extensions.dnr.guaranteed_minimum_static_rules` to 330,000 in the profile when the add-on needs it. That raises the limit for every add-on in that profile, and a higher value you set yourself stays.
 
 ### 7. Web pages can send messages, not open ports
 
@@ -117,7 +125,7 @@ Firefox also fires `runtime.onInstalled` with `reason: "install"` on every tempo
 
 **Why.** A Firefox add-on's pages live at `moz-extension://<random UUID>`, different on every install, and the registration is on someone else's server. lavaduct leaves concrete `chrome-extension://<id>` URLs in the code alone for exactly this reason: rewriting a registered redirect URI turns a working flow into "redirect URI not supported".
 
-**What you can do.** lavaduct covers the common shapes when the Chrome ID is known. It sends the Chrome origin to the backends the add-on's CSP names, and lets the add-on's own pages frame a site that allows the Chrome origin. For that one frame, the site's CSP is cut down to its `frame-ancestors` (plus the add-on), `object-src` and `base-uri`; the README's "What the converter relaxes" spells out the trade-off. `getAuthToken` runs Google's flow through Firefox's loopback redirect (`http://127.0.0.1/mozoauth2/...`), which works only if the extension's OAuth client allows that redirect. That's the extension developer's setting, not yours. Beyond that, the provider has to accept a Firefox redirect.
+**What you can do.** lavaduct covers the common shapes when the Chrome ID is known. It sends the Chrome origin on the add-on's own requests to every host it has access to, and lets the add-on's own pages frame a site that allows the Chrome origin. For that one frame, the site's CSP is cut down to its `frame-ancestors` (plus the add-on), `object-src` and `base-uri`; the README's "What the converter relaxes" spells out the trade-off. A `runtime.id` origin the code sends as a referer header becomes the Chrome origin too. `getAuthToken` runs Google's flow through Firefox's loopback redirect (`http://127.0.0.1/mozoauth2/...`), which works only if the extension's OAuth client allows that redirect. That's the extension developer's setting, not yours. Beyond that, the provider has to accept a Firefox redirect.
 
 ### 9. Native apps may check who is calling
 
@@ -135,14 +143,20 @@ Firefox also fires `runtime.onInstalled` with `reason: "install"` on every tempo
 
 **What you can do.** Open about:addons, select the add-on, and turn on the permission under its permissions tab. You only do it once per install.
 
+Even with the grant, userscript managers behave differently in places:
+
+- `@run-at document-start` scripts in Violentmonkey and Tampermonkey often run once the page is already interactive. In Chrome both get their scripts synchronously by reading a blob URL the background created. In Firefox a content script or user-script world can't read the add-on's `blob:moz-extension://` URLs, so they wait for a message instead.
+- Violentmonkey's `GM_xmlhttpRequest` never answers. Firefox gives the user-script world `cloneInto`, so Violentmonkey's Chrome build takes its Firefox code path there, and Firefox refuses one of that path's steps ("Not allowed to define cross-origin object as property on [Object] XrayWrapper"). Tampermonkey's works, for `http://` hosts too since `84661ba` ([[Firefox Quirks]] B12).
+
 ### 11. What the service worker emulation can't do
 
 **What breaks.** A Chrome background is a service worker; in Firefox it's an event page. The shim gives pages `navigator.serviceWorker` and the background `clients`, `registration` and the `message` event, but:
 
-- `navigator.serviceWorker.controller` is null, because nothing can answer the pages' fetches the way a worker's fetch handler does;
-- there's no Push API, and a bundle that uses `pushManager` gets no registration stand-in at all;
-- content scripts never get `storage.session`, even after `setAccessLevel`;
-- Firefox suspends an idle event page after about 30 seconds. The shim keeps it awake while an offscreen document is open, while a `waitUntil` promise is pending, and while a debugger session is attached; anything else has to survive a restart.
+- `navigator.serviceWorker.controller` is the worker, except when the worker handles `fetch`: nothing can answer the pages' fetches the way a worker's fetch handler does, so it stays null there;
+- there's no Push API, and a bundle that uses `pushManager` gets no registration stand-in (it still gets the worker's `state`);
+- content scripts and the add-on's pages framed in a site get `storage.session` only through a stand-in the background answers, and only for an add-on whose code calls `setAccessLevel`. Each call is a message round trip, and an access level the background sets only in `onInstalled` is lost when Firefox suspends the event page; set it at startup, as Chrome's documentation does;
+- `importScripts` reached indirectly (`self.importScripts.apply(...)`, Closure's safe importScripts, an alias) or behind `self instanceof WorkerGlobalScope` isn't hoisted, so the scripts it loads never run. The analyzer warns about the indirect forms (Google Dictionary's mustache.js);
+- Firefox suspends an idle event page after about 30 seconds, even with a content script's port open. The shim keeps it awake while an offscreen document is open, while a `waitUntil` promise is pending, while a debugger session is attached, and while the page bridge waits for an answer; anything else has to survive a restart.
 
 **Why.** Firefox runs no service worker for add-ons.
 
@@ -150,7 +164,12 @@ Firefox also fires `runtime.onInstalled` with `reason: "install"` on every tempo
 
 ### 12. APIs Firefox doesn't have
 
-**What breaks.** Calls into APIs Firefox lacks and the shim doesn't cover. `--analyze` lists each one with the Firefox release that added it, or none. The October round's one hard failure was Picture-in-Picture: Firefox offers pages no script API to start picture-in-picture, and rejects the `enterpictureinpicture` media session action.
+**What breaks.** Calls into APIs Firefox lacks and the shim doesn't cover. `--analyze` lists each one with the Firefox release that added it, or none. The October round's one hard failure was Picture-in-Picture: Firefox offers pages no script API to start picture-in-picture, and rejects the `enterpictureinpicture` media session action. Others seen in November 2026:
+
+- `chrome://` pages other than the new tab and shortcuts pages (settings, history, downloads, extensions) can't be opened by an add-on; `tabs.create` and `tabs.update` refuse them. `tabs.update` can't send a tab to Firefox's new tab page either, unless the add-on has its own.
+- `navigator.usb` is undefined, so hardware-wallet flows over WebUSB (Rabby's Ledger code) don't work.
+- `notifications.onButtonClicked` isn't implemented (Lightshot), and `navigator.userAgentData` is Chrome-only (HARPA AI).
+- Manifest keys Firefox ignores with a warning include `commands.<name>.global` (no global shortcuts), `action.default_state` (the action starts enabled), `chrome_settings_overrides.startup_pages`, `search_provider` `alternate_urls`, `image_url`, `instant_url` and `prepopulated_id`, `storage.managed_schema`, `oauth2`, `tts_engine`, `file_handlers`, `file_browser_handlers`, `input_components`, `version_name`, `offline_enabled`, `cross_origin_embedder_policy` and `cross_origin_opener_policy`.
 
 **Why.** Firefox's API surface, as recorded in `@mdn/browser-compat-data`.
 
@@ -164,9 +183,56 @@ Firefox also fires `runtime.onInstalled` with `reason: "install"` on every tempo
 
 **What you can do.** For snap or Flatpak, pass `--output` to put the files where Firefox can read them; lavaduct warns when they aren't. For an unlisted profile, pass `--profile <path>`.
 
-### 14. What hasn't been proven yet
+### 14. Add-ons that take their own Firefox branch
 
-Every real extension tested so far ran on macOS, nearly always in release Firefox, and always loaded temporarily. No real extension has been signed by AMO or installed through the unsigned route, and Windows and Linux have only run the test suite, where some Firefox tests still fail at v0.1.0. That's a gap in evidence, not a known breakage. See [[Tested Extensions]] and [[Testing and Debugging]].
+**What breaks.** Some Chrome builds check whether they run in Firefox, through the user agent, `window.wrappedJSObject` in a content script, or `cloneInto`, and then run code written for the vendor's own Firefox build. That code can need files, permissions or an MV2 API the Chrome package doesn't have. Seen in November 2026:
+
+- Enhancer for YouTube 3.0.19's content scripts switch themselves off on `window.wrappedJSObject`, so videos stay paused.
+- Keepa 5.76 waits for consent on a page only its Firefox build ships, and opens an empty tab on install.
+- Checker Plus for Gmail expects a script its Chrome manifest only loads in the offscreen document.
+- Tab Session Manager 7.4.0 passes `cookieStoreId` to `tabs.create`, which Firefox refuses without the `cookies` permission. The shim covers the default store; a session saved from container tabs still can't restore into its containers.
+- Total Adblock reads `contentSettings`, which Firefox doesn't have.
+- MetaMask 13.38.2 picks its Firefox path by user agent and there treats only ports named popup, notification and fullscreen as its UI. The side panel's port (`sidepanel`) is handled as a web page's, so the sidebar waits for an initialization message that never comes and shows "background_init_timeout". The full-screen onboarding page works.
+
+**Why.** The branch was written for another package and another manifest.
+
+**What you can do.** lavaduct leaves those branches alone and doesn't spoof the user agent ([[Firefox Quirks]] D7). It covers a few shapes generally: `browserAction` in MV3 (F17), the `browser_action` menu context (F18), the default cookie store (F21). If the extension is on addons.mozilla.org, install that version instead.
+
+### 15. Content scripts live beside the page, not in their own world
+
+**What breaks.** A Firefox content script sees the page's objects through Xray wrappers, where Chrome gives each content script world its own copies.
+
+- `Object.freeze` or `Object.preventExtensions` on `Crypto`, `TextEncoder` and the other DOM constructors and their prototypes throws "can't prevent extensions on this object". Extensions that harden their content script this way stop at that throw. Rabby 0.94.15 is one: its Warden throws on `Crypto`, the content script never relays, and a page's `window.ethereum` requests time out.
+- `postMessage` data a content script receives is built in the page's realm ([[Firefox Quirks]] J9). Reading it works; storing an object into it throws. The shim fixes the same problem for `json()` (J6) and for `CustomEvent` details it hands the page (J7), not for `postMessage`.
+- A page window's `Symbol` is opaque, so `parent.Symbol.for` is undefined (Stylus in URL-less frames; J8).
+- Add-ons can't run in Firefox's built-in PDF viewer. Firefox shows PDFs in pdf.js (`resource://pdf.js`), and `scripting.executeScript` is refused there ("Missing host permission for the tab") even with `<all_urls>`. Hypothesis can't annotate a PDF opened that way. Chrome's viewer is detected and swapped for the extension's own.
+
+**Why.** Firefox's content-script sandbox.
+
+**What you can do.** Nothing at the add-on level.
+
+### 16. Proxy add-ons
+
+**What breaks.** The shim emulates Chrome's `proxy.settings` on `proxy.onRequest`, which needs no private-window grant ([[Firefox Quirks]] F13), with these exceptions:
+
+- `auto_detect` only Firefox's own setting can do, and that needs the add-on allowed in private windows.
+- A PAC script that needs real DNS answers gets them only when the add-on has the `dns` permission; otherwise a lookup fails.
+- An add-on whose own sandbox CSP forbids `eval` can't run PAC scripts; its requests go direct.
+- PAC scripts need Firefox 154 or later, where manifest sandbox pages exist. On ESR 153 `set()` with `pac_script` is refused with the reason; `fixed_servers` and `direct` work.
+
+**Why.** Firefox's `proxy.settings` takes another config and refuses changes without the private-window grant, and code can only be compiled in a sandbox page.
+
+**What you can do.** For `auto_detect`, allow the add-on in private windows (about:addons → the add-on → Run in Private Windows). Add-ons that detect `browser.proxy.onRequest` and use their own Firefox code (ZeroOmega) need that grant too.
+
+### 17. Smaller conversion edges
+
+- A manifest path's case is matched to the file on disk, but a page or script that loads a file under the wrong case still misses it in a packed add-on.
+- An input without a Chrome key gets an add-on ID from its name alone, so two different extensions with the same name collide. Pass `--addon-id`.
+- Downloads over 100 MB (Read&Write, Keeper) are refused; download the `.crx` yourself and pass the file.
+
+### 18. What hasn't been proven yet
+
+Every real extension tested so far ran on macOS, nearly always loaded temporarily into release Firefox. Real extensions have gone through the unsigned route in Nightly 162, Developer Edition 161 and ESR 153.7, and survived a restart with their settings; Beta 161 has only run a small probe add-on, on the temporary and headless routes. None has been signed by AMO, the prompt routes haven't been run against a visible Firefox that takes the `.xpi` over a forwarded command line, and Windows and Linux have only run the test suite. That's a gap in evidence, not a known breakage. See [[Tested Extensions]] and [[Testing and Debugging]].
 
 ---
 
@@ -175,6 +241,8 @@ Every real extension tested so far ran on macOS, nearly always in release Firefo
 lavaduct runs on macOS, Windows and Linux with Node.js 22.13 or newer, for Node's built-in `WebSocket` and `node:sqlite`. It has no runtime dependencies.
 
 Converting and analyzing need nothing else. Installing needs a Firefox at least as new as the add-on's `strict_min_version`, which defaults to 153.0, the current ESR; `--min-firefox` changes it, and an install into an older Firefox is refused before the conversion builds anything. `--headless` needs Firefox 138 or newer.
+
+ESR 153.7 meets the default minimum, with one gap: it doesn't know `sandbox` or `content_security_policy.sandbox` (Firefox 154). It warns "unexpected property" and loads sandbox pages as ordinary extension pages, so `eval` there fails, PAC scripts included. The analyzer says so whenever `--min-firefox` is below 154.
 
 The amo route needs AMO API credentials. Create them on AMO's [API credentials page](https://addons.mozilla.org/developers/addon/api/key/) and set `LAVADUCT_AMO_KEY` and `LAVADUCT_AMO_SECRET`; web-ext's `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` work too.
 
@@ -186,7 +254,7 @@ The amo route needs AMO API credentials. Create them on AMO's [API credentials p
 
 ### The add-on disappeared when I restarted Firefox.
 
-It was a temporary add-on: without AMO credentials, release Firefox can't take anything else (limitation 1). The run's output said "Signing (temporary)" and why. Set AMO credentials for a signed install, or install into Nightly, Developer Edition or ESR with `--firefox <channel> --sign unsigned`.
+It was a temporary add-on: without AMO credentials, release Firefox can't take anything else (limitation 1). The run's output said "Signing (temporary)" and why. Its data isn't lost: load it again and it finds its storage, so a sign-in usually survives. Set AMO credentials for a signed install, or install into Nightly, Developer Edition or ESR with `--firefox <channel> --sign unsigned`.
 
 ### Firefox won't install the `.xpi`; it says it can't verify it.
 
@@ -226,7 +294,7 @@ Yes. Firefox still runs MV2 add-ons, and an MV2 background page is left as it is
 
 ### The welcome page opens every time Firefox starts.
 
-Firefox reports `install` on every temporary load (limitation 3). A signed or unsigned install doesn't have this problem.
+Firefox reports `install` on every temporary load, and the shim reports a repeat as a browser update, across restarts too (limitation 3). If a welcome page still opens each time, the add-on's storage didn't survive: the profile was changed, or the add-on was removed by hand in about:debugging. A signed or unsigned install doesn't have this problem.
 
 ### Tampermonkey (or another userscript manager) runs no scripts.
 
@@ -246,7 +314,19 @@ Put the output where the sandbox can read it, with `--output`: a non-hidden fold
 
 ### `--logs` can't find my add-on.
 
-For an add-on loaded with `--sign temporary`, pass `--profile lavaduct`, and pass the add-on ID rather than its name, because temporary add-ons aren't in the profile's add-on list. If it says the add-on has no internal UUID, Firefox hasn't saved its prefs yet; wait a moment. [[Testing and Debugging]] has the details.
+For an add-on loaded with `--sign temporary`, pass `--profile lavaduct`, and pass the add-on ID rather than its name, because temporary add-ons aren't in the profile's add-on list. If it says the add-on has no internal UUID, Firefox hasn't saved its prefs yet; wait a moment. After a `--headless` run there may be no log at all: that Firefox quits right after loading the add-on, before the ring's first write. [[Testing and Debugging]] has the details.
+
+### Firefox won't start: "This profile was last used with a newer version".
+
+A newer Firefox, often Nightly or Developer Edition, used that profile last. Most often it's lavaduct's own temporary profile, which every install shares, and lavaduct stops with that message before starting Firefox. Use the newer Firefox (`--firefox`), pass another `--profile`, or delete `<state dir>/profiles/lavaduct` to start fresh. `MOZ_ALLOW_DOWNGRADE=1` forces it, at Firefox's own risk.
+
+### The extension's options open, but it does nothing on pages.
+
+Some Chrome builds check whether they run in Firefox and then take a branch written for the vendor's own Firefox build (limitation 14). Enhancer for YouTube 3.0.19 and Keepa 5.76 do. If the extension is on addons.mozilla.org, install that version instead.
+
+### AMO won't sign it: a file is too large.
+
+AMO refuses text files of 5 MiB or more, and lavaduct stops before uploading (limitation 2). Use `--sign unsigned` with Nightly, Developer Edition or ESR, or the temporary route.
 
 ### Which Firefox and profile does lavaduct use?
 
