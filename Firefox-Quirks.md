@@ -6,7 +6,7 @@ Every entry gives the same five things: what Firefox does and how Chrome differs
 
 A few ground rules for reading it:
 
-- Observations come from release Firefox 158 and 159 on macOS in October 2026, and entries from the November 2026 overnight hunt from release Firefox 160 on macOS, unless an entry says otherwise. The fixture profile under `test/fixtures/storage/` was captured from a headless Firefox 158 (`02452dd`).
+- Observations come from release Firefox 158 and 159 on macOS in October 2026, and entries from the November 2026 hunts (the overnight one of 2026-11-11 and the round of 2026-11-14) from release Firefox 160 on macOS, unless an entry says otherwise. The fixture profile under `test/fixtures/storage/` was captured from a headless Firefox 158 (`02452dd`).
 - Extensions named in a symptom are ones the behavior was seen on: Claude in Chrome, which the converter was built against, or the rounds written up in [[Tested Extensions]].
 - Some comments in `src/input/stage.ts` name extensions (Tampermonkey, Cloaked, Grammarly, MetaMask, Salesforce Inspector) that misbehaved in **Safari**, when the code belonged to viaduct-cli. The cause carries over to Firefox, but nobody has recorded those failures in Firefox. Entries built on them say so.
 - Line numbers drift, so entries name symbols. `git log -S '<symbol>'` finds the commit.
@@ -56,11 +56,13 @@ Chrome runs an MV3 background as a service worker. Firefox runs it as an event p
 
 **Symptom.** The first call throws, and the background stops before it registers its listeners.
 
-**Workaround.** Literal targets are hoisted into `background.scripts` ahead of the worker, depth first, so a hoisted file's own imports load before it. `importScripts(chrome.runtime.getURL("x"))` counts as the literal `/x`, and a loop over a literal array of names is expanded. Every call is then replaced with `void 0`. No stub is defined, so code that checks `typeof importScripts` still sees that it isn't in a worker. A call with a computed argument can't be hoisted; the analyzer warns about it. Module workers are left alone.
+**Workaround.** Literal targets are hoisted into `background.scripts` ahead of the worker, depth first, so a hoisted file's own imports load before it. `importScripts(chrome.runtime.getURL("x"))` counts as the literal `/x`, and a loop over a literal array of names is expanded. Calls through `importScripts.call(scope, …)` and `importScripts.apply(scope, [ … ])` count like calls by name, and so does a function that forwards its own arguments to `importScripts.apply`, such as Closure's safe importScripts (safevalues' `workerGlobalScopeImportScripts`, `function Aa(a){a.importScripts.apply(a, urls.map(unwrap))}`). A forwarder's callers are found by name, and each URL they pass must come down to one string literal: a variable assigned once in the file is read through its initializer, and a call through its arguments, which sees past the template-tag and `TrustedResourceUrl` wrappers (`Aa(self, za(y(["mustache.js"])))` names `mustache.js` in Google Dictionary). Every call is then replaced with `void 0`, the forwarder's `apply` included. No stub is defined, so code that checks `typeof importScripts` still sees that it isn't in a worker. A call with a computed argument can't be hoisted, and neither can a forwarder that is passed around as a value or whose URL has an interpolation; the analyzer warns about both. `importScripts` reached through `bind`, an alias or `self["importScripts"]` isn't found at all, and the analyzer warns about that too. Module workers are left alone.
 
-**Source.** `src/runtime/shim.ts` `hoistImportScripts`, `neutralizeImportScripts`, `importScriptsTargets`, `importsFromLiteralList`, `rootLiteralsFromGetURL`; the analyzer side is in `src/analyze/analyze.ts`. Commit `80cda35`, which pointed viaduct-cli's hoisting logic (copied in `18321aa`) at `background.scripts`.
+`WorkerGlobalScope` stays undefined in the event page, unlike `ServiceWorkerGlobalScope` (A6). The code gated on it that a survey of 64 worker bundles found only loads scripts the forwarder hoisting now covers, and answering yes would open gates that need a real worker: Google Dictionary's would call the missing `self.importScripts` and throw at top level, and the paths Google Docs Offline and Rusha (bundled in AdBlock and Adblock Plus) take would change.
 
-**Tests.** `test/background-wire.test.js`: "a root-absolute target in a worker that lives in a subdirectory resolves from the extension root", "a loop over a literal list hoists every listed script in order, and a hoisted file's own imports come first". `test/analyze-scan.test.js`: "importScripts in a classic worker is auto-hoisted, in a module worker it is not claimed".
+**Source.** `src/runtime/shim.ts` `hoistImportScripts`, `neutralizeImportScripts`, `importScriptsCalls`, `forwardedTargets`, `enclosingFunction`, `resolveUrlLiteral`, `soleInitializer`, `importScriptsTargets`, `importsFromLiteralList`, `rootLiteralsFromGetURL`; the analyzer reads the same `importScriptsCalls` in `src/analyze/analyze.ts`. Commit `80cda35`, which pointed viaduct-cli's hoisting logic (copied in `18321aa`) at `background.scripts`; calls through `call`, `apply` and forwarders in `10f7338`.
+
+**Tests.** `test/background-wire.test.js`: "a root-absolute target in a worker that lives in a subdirectory resolves from the extension root", "a loop over a literal list hoists every listed script in order, and a hoisted file's own imports come first". `test/background-wire-importscripts-indirect.test.js`: "Closure's safe importScripts: the forwarded target is hoisted and the forwarder neutralised", "importScripts through call, or through apply with an array literal, hoists its literal targets", "a forwarded URL that isn't one literal, or a forwarder nobody calls, hoists nothing". `test/analyze-scan.test.js`: "importScripts in a classic worker is auto-hoisted, in a module worker it is not claimed". `test/analyze-importscripts-indirect.test.js`.
 
 ### A3. A webpack chunk arrives after the code that needs it
 
@@ -72,9 +74,11 @@ Chrome runs an MV3 background as a service worker. Firefox runs it as an event p
 
 A worker and its pages can be built with the same chunk global, and then both builds push into it. Hola's worker and pages share `self["webpackChunk"]`, and both have a chunk 96 and a chunk 965, so the pages' modules registered in the background under the worker's module IDs and the background ran Hola's UI code ("be_ui_api can only be included in ui"). In Chrome the worker only imports what its chunk filename function names (`__webpack_require__.u`, `"bg." + … + ".bundle.js"`). When that function is a plain concatenation, lavaduct reads its fixed prefix and suffix from the worker's text and lists only the chunks under the worker's folder that match them. Any other function keeps every chunk, as before (`805c18f`).
 
-**Source.** `src/runtime/shim.ts` `collectWebpackChunks`, `workerChunkGlobal`; `src/runtime/firefox-compat-shim.js` `installWorkerChunks`. Commit `4473416`; the filename filter in `805c18f`. Chunk detection came from viaduct-cli in `18321aa`; `80cda35` first listed the chunks after the worker.
+Two more shapes came up in the round of 2026-11-14. A chunk may start with Sentry's bundler-plugin debug-ID snippet (`!function(){try{…e._sentryDebugIds[n]="<id>"…}catch(e){}}();`) ahead of its push. All 77 of Bardeen 5.1.0's files do, so none was taken for a chunk, and its worker required modules that never arrived; its engine answered every call with "Engine is still loading". The snippet is now allowed ahead of the push, matched narrowly, and any other code there still marks an entry script (`e574bca`). With its chunks listed, Bardeen hit Hola's problem in another form: its pages are a second webpack build with the same chunk global and the same `id + ".js"` file names, and their modules overwrote the worker's ("E.GS is not a function"). When the filename function is just the chunk ID between fixed strings, only the chunks the worker reaches through `__webpack_require__.e(<id>)`, directly or from a chunk it loads, are listed, 8 of Bardeen's 60. A worker that names no chunk ID literally, or a mapped filename function like Hola's, keeps every chunk its filename pattern allows (`1986b1d`).
 
-**Tests.** `test/background-wire.test.js`: "a webpack worker's async chunks are listed ahead of it, for the shim to hand to its chunk loader". `test/shim-firefox-gaps.test.js`: "webpack chunks loaded ahead of a worker's runtime are installed when it takes over the chunk array". `test/background-wire-webpack-ui-chunks.test.js`: "only the chunks the worker's filename function can name are listed", "chunks under the folder the filename function names are kept, others left out".
+**Source.** `src/runtime/shim.ts` `collectWebpackChunks`, `workerChunkGlobal`, `CHUNK_PREFIX_RE`, `reachableChunks`; `src/runtime/firefox-compat-shim.js` `installWorkerChunks`. Commit `4473416`; the filename filter in `805c18f`; Sentry's snippet in `e574bca`; reachable chunks in `1986b1d`. Chunk detection came from viaduct-cli in `18321aa`; `80cda35` first listed the chunks after the worker.
+
+**Tests.** `test/background-wire.test.js`: "a webpack worker's async chunks are listed ahead of it, for the shim to hand to its chunk loader". `test/shim-firefox-gaps.test.js`: "webpack chunks loaded ahead of a worker's runtime are installed when it takes over the chunk array". `test/background-wire-webpack-ui-chunks.test.js`: "only the chunks the worker's filename function can name are listed", "chunks under the folder the filename function names are kept, others left out". `test/background-wire-sentry-debug-id-chunks.test.js`, `test/background-wire-webpack-unreachable-chunks.test.js`.
 
 ### A4. The event page has a `window`
 
@@ -92,13 +96,13 @@ A worker and its pages can be built with the same chunk global, and then both bu
 
 **Firefox.** `window` on the event page's global is a getter-only accessor, so assigning to it throws in strict code.
 
-**Symptom.** The background script ends at that line. Google Docs Offline hit it in the October round.
+**Symptom.** The background script ends at that line. Google Docs Offline hit it in the October round. In the round of 2026-11-14 the same assignment through a bundler's name for the global stopped two more backgrounds: webpack 4's module parameter in BlockSite (`(function(e){e.window={}}).call(this,r(58))`) and webpack 5's `__webpack_require__.g` in NaturalReader's hoisted Amplify bundle (`n.g.window=self`).
 
-**Workaround.** The assignment is dropped from the background scripts, only when the Chrome background was a worker. A module worker's alias often sits in a module it imports, so the rewrite also follows the worker's relative static imports (Capital One Shopping's `polyfills/index.js`).
+**Workaround.** `self.window = self` is dropped from the background scripts, only when the Chrome background was a worker. A module worker's alias often sits in a module it imports, so the rewrite also follows the worker's relative static imports (Capital One Shopping's `polyfills/index.js`). Any other `<receiver>.window =` in the worker's scripts, its module imports and its hoisted `importScripts` targets becomes `(<receiver>===globalThis?{}:<receiver>).window =`, so the assignment lands on a throwaway object when the receiver is the global and is unchanged otherwise (`b396dba`).
 
-**Source.** `src/input/stage.ts` `rewriteWorkerWindowAlias`. Commit `eeb2c63`; the module imports in `5a74ca5`.
+**Source.** `src/input/stage.ts` `rewriteWorkerWindowAlias`, `rewriteHoistedWindowAssignments` (called after `wireBackground` in `convert.ts`). Commit `eeb2c63`; the module imports in `5a74ca5`; bundler aliases and hoisted targets in `b396dba`.
 
-**Tests.** `test/input-stage.test.js`: "a worker's self.window alias goes, since an event page's window can't be assigned". `test/stage-window-alias-module-imports.test.js`.
+**Tests.** `test/input-stage.test.js`: "a worker's self.window alias goes, since an event page's window can't be assigned". `test/stage-window-alias-module-imports.test.js`. `test/stage-window-alias-global-param.test.js`.
 
 ### A6. `ServiceWorkerGlobalScope` doesn't exist
 
@@ -150,9 +154,13 @@ Bundles also tell the worker from their pages by `location.pathname == "/<worker
 
 The `is…Background()` or `isServiceWorker()` body is found by matching its braces, so a worker test behind blocks of the function's own is found too: Total Adblock's `isBackgroundScript() { if (this.isMv2()) { … } return "undefined" == typeof document }`. Strings and comments are skipped, and a body longer than 2,000 characters, or one holding a template literal with `${…}`, is left alone. Without it, Total Adblock's `Redux.subscribe()` took the page path in the background and threw "Cannot subscribe to Redux store - store has not been created" (`5474479`).
 
-**Source.** `src/runtime/firefox-compat-shim.js` `installServiceWorkerLocks`; gate `LOCKS_REF_RE`. Commit `4473416`. `detectBackground` in the same file also relies on the generated path to tell the background from the add-on's other pages (`d8947c5`). The background checks: `src/input/stage.ts` `rewriteHoistedBackgroundChecks`, called after `wireBackground` in `convert.ts` (`b945d78`).
+A bundle can also ask the question of a location it is handed. Magical 3.119.1 runs `if(!rB(globalThis.location))throw new Error("Loaded in an unexpected context")` with `rB(e){return aB(e)&&e.pathname==="/background/background.js"}`, so its background stopped at once. In the worker and its chunks, `<value>.pathname` compared with the worker script's path (either order, with `==`, `===`, `!=` or `!==`) now also accepts `/_generated_background_page.html`, which is Chrome's answer translated, for the background's own location and for a sender URL from it alike. No page has that path, so pages that load the same chunk answer as before, and the bundle's own origin test is untouched (`c42d4e4`).
 
-**Tests.** `test/shim-firefox-gaps.test.js`: "a lock the event page takes under its own location is taken under the worker script's". `test/stage-background-context-shared.test.js` (Hola's and Total Adblock's idioms). `test/stage-background-predicate-nested.test.js`.
+WXT add-ons ask through @webext-core/proxy-service's `isBackground()`: `manifest.manifest_version === 3 ? isBackgroundServiceWorker() : isBackgroundPage()`, whose worker test is `typeof window === "undefined"`. Minified, the names are gone (`e.manifest_version===3?nD():tD()`), but a branch on MV3 that picks a worker test still asks "am I the background?". In the event page it said no, and StayFocusd's background proxied every call to its own services through `runtime.sendMessage`, which never reaches the sender, 44 to 83 "Receiving end does not exist" errors a run. The worker test such a branch picks, inline or in the function it names, now gets the same correction, in the worker's module imports too (`ca799b8`).
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installServiceWorkerLocks`; gate `LOCKS_REF_RE`. Commit `4473416`. `detectBackground` in the same file also relies on the generated path to tell the background from the add-on's other pages (`d8947c5`). The background checks: `src/input/stage.ts` `rewriteHoistedBackgroundChecks`, called after `wireBackground` in `convert.ts` with the worker's hoisted scripts, chunks and `backgroundModuleImports` (`b945d78`); `workerPathRe` and `workerPathOrEventPage` (`c42d4e4`); `rewriteMv3WorkerTests` (`ca799b8`).
+
+**Tests.** `test/shim-firefox-gaps.test.js`: "a lock the event page takes under its own location is taken under the worker script's". `test/stage-background-context-shared.test.js` (Hola's and Total Adblock's idioms). `test/stage-background-predicate-nested.test.js`. `test/stage-background-pathname-param.test.js` (a Magical-shaped worker, and a chunk its popup loads too). `test/stage-mv3-worker-branch.test.js`.
 
 ### A10. An idle event page is suspended after 30 seconds
 
@@ -538,7 +546,7 @@ A Firefox add-on's pages live at `moz-extension://<uuid>`, where the UUID is ran
 
 **Symptom.** Checks like `sender.url.startsWith("chrome-extension://")` are always false, so "is this message from my own page?" refuses every popup or options request. The code comment cites Tampermonkey's blank popup, which was observed in Safari.
 
-**Workaround.** The scheme token is swapped to `moz-extension:` in staged scripts. A URL with a concrete host (`chrome-extension://<id>/...`, or `chrome-extension://${id}/...`) is left alone, because those are usually OAuth redirect URIs registered verbatim with a provider; rewriting one turns a working login into "redirect URI not supported". Wildcard hosts are still rewritten.
+**Workaround.** The scheme token is swapped to `moz-extension:` in staged scripts. A URL with a concrete host (`chrome-extension://<id>/...`, or `chrome-extension://${id}/...`) is left alone by this rewrite, because those are usually OAuth redirect URIs registered verbatim with a provider; rewriting one turns a working login into "redirect URI not supported". Wildcard hosts are still rewritten. Two kinds of concrete host are resolved later instead (D3): a `${...}` host that turns out at runtime to be the add-on's own ID, and the add-on's own Chrome ID in front of a file it ships.
 
 **Source.** `src/input/stage.ts` `rewriteChromeSchemeLiterals`. Inherited from viaduct-cli, retargeted from `safari-web-extension:` in `bf53fd0`.
 
@@ -562,11 +570,17 @@ A Firefox add-on's pages live at `moz-extension://<uuid>`, where the UUID is ran
 
 **Symptom.** Three idioms break. A port router matching `new RegExp(runtime.id + "/popup")` never matches. An origin rebuilt from `runtime.id` never equals the sender's, so a background that only initializes "its own" UI ignores the popup. A tab opened at `chrome-extension://${id}/page.html` is dead. The comments name Grammarly, MetaMask ("Background initialization timeout") and Salesforce Inspector; all three were observed in Safari.
 
+A URL built from `runtime.id` that is only part of a template fails too, as the round of 2026-11-14 saw in Firefox 160: Loom's in-page and extension-page `@font-face` rules (7 Atlassian Sans faces, all failed), its camera and microphone permissions-check frame (`chrome-extension://${id}/html/permissionsCheck.html` with `id = chrome.runtime.id`; the frame stayed `about:blank`), and Monica's images (`chrome-extension://${this.envvars?.extensionId}/static/…`, a field filled from `runtime.id`; 0 of 10 loaded, and the page's CSP logged each one). Compose AI builds its logo and fonts from its own Chrome ID instead (`chrome-extension://${w}/assets/…`), with the same result.
+
 **Workaround.** The RegExp prefix is dropped, the origin becomes `new URL(runtime.getURL("/")).origin`, and the self-page URL becomes `runtime.getURL(path)`.
 
-**Source.** `src/input/stage.ts` `rewriteRuntimeIdUrlMatchers`, `rewriteExtensionOriginFromRuntimeId`, `rewriteSelfPageExtensionUrls`. Inherited from viaduct-cli; reworded for Firefox in `bf53fd0`.
+Every other `chrome-extension://${X}` in a template literal is checked when the URL is built. If `X` is the add-on's `runtime.id` or its own UUID host, the URL gets the `moz-extension://<uuid>` origin; any other value, or a context without the extension API, gives back exactly `chrome-extension://${X}`. The same shape probes for other extensions (Grammarly's `thirdPartyExtensionsData[e].MSStoreId`), so the source can't say whose ID `X` is and the check has to run at runtime. `X` is evaluated where it was written, so `this`, `await` and side effects stay the same; an interpolation over 400 characters is left alone. OAuth isn't affected: a provider has the Chrome ID registered, and a redirect URI built from Firefox's `runtime.id` never matched a registration anyway (`9c4dd64`).
 
-**Tests.** `test/input-stage.test.js`: "self-page URLs built from runtime.id go through runtime.getURL". The other two rewrites have no test.
+The check also accepts the add-on's own Chrome ID, known at conversion from the manifest's key and written into the check only when the add-on's code already contains it, but only where the URL's static path names a file the package ships or, when the rest of the path is computed, a folder other than the root. A string or template literal that starts with `chrome-extension://<own Chrome ID>/<packaged file>` goes through the same check. A redirect URI names a page the provider sends the browser to, which the package never ships, so Claude in Chrome's `chrome-extension://${h}/oauth_callback.html` stays as written, and so does Hola's probe for an `icon.png` it doesn't ship. Origin-only literals stay too, since a backend may allow that origin (D8). Compose AI's logo and fonts load since `7bc5062`.
+
+**Source.** `src/input/stage.ts` `rewriteRuntimeIdUrlMatchers`, `rewriteExtensionOriginFromRuntimeId`, `rewriteSelfPageExtensionUrls`, inherited from viaduct-cli and reworded for Firefox in `bf53fd0`; `rewriteSelfUrlHosts` (`9c4dd64`; the own Chrome ID in `7bc5062`), with `literalStarts` in `src/runtime/shim.ts`.
+
+**Tests.** `test/input-stage.test.js`: "self-page URLs built from runtime.id go through runtime.getURL". `test/stage-self-url-in-template.test.js`, `test/stage-self-url-own-chrome-id.test.js`. Live: `test/firefox-self-url-in-template.test.js` (a content script's `<img>` built inside a template, inline and through an alias, loads the add-on's file). The port-matcher and origin rewrites have no test.
 
 ### D4. Backends that allow the extension by its Chrome origin
 
@@ -588,7 +602,7 @@ Until `a2ec0f7` the rule only covered the hosts the add-on's CSP `connect-src` n
 
 **Symptom.** A `fetch` or link to `chrome-extension://<32 letters>/...` fails.
 
-**Workaround.** A warning, once per extension. These can't be rewritten safely (see D1 on OAuth redirect URIs).
+**Workaround.** A warning, once per extension. Another extension's ID, an origin with no path and a URL to a page the add-on doesn't ship (an OAuth redirect URI) are left as written, for the reasons D1 gives. The add-on's own Chrome ID followed by a packaged file is resolved at runtime (D3), and a request the add-on opens at its own Chrome origin goes to its own origin (D10).
 
 **Source.** `src/analyze/analyze.ts` `HARDCODED_EXT_URL_RE`. Inherited from viaduct-cli; reworded for Firefox in `27a71a2`.
 
@@ -641,6 +655,18 @@ Until `a2ec0f7` the rule only covered the hosts the add-on's CSP `connect-src` n
 **Source.** `src/runtime/firefox-compat-shim.js` `installOwnIdSelectors`; gates `RUNTIME_ID_RE` and `SELECTOR_CALL_RE` in `src/runtime/shim.ts` (CONFIG `ownIdSelectors`). Commit `aaea09f`.
 
 **Tests.** `test/shim-own-id-selector.test.js`. Live: `test/firefox-own-id-selector.test.js` ("a file the add-on injects finds elements by runtime.id in an unquoted selector").
+
+### D10. The add-on's Chrome origin, and its manifest as shipped
+
+**Firefox.** A request to `chrome-extension://<the add-on's Chrome ID>/…` fails with "NetworkError when attempting to fetch resource", since the add-on lives at `moz-extension://<uuid>/`. A fetch of its own `manifest.json` returns the manifest lavaduct rewrote, not the one Chrome would serve. The staging rewrites (D3) can't reach a URL built at runtime, least of all inside WebAssembly.
+
+**Symptom.** McAfee WebAdvisor 8.2.0.1353's WASM builds `chrome-extension://<its id>/manifest.json`, fetches it from the background and checks its content. In Firefox the check returned "#ErrMod: init ErrNo: -1 invalid content", `submain()` never ran, every message handler failed on "Ce.messageDispatcher is null", and no site was rated or blocked. Mapping the URL to the add-on's origin alone wasn't enough; with the shipped manifest served there, it started and blocked AMTSO's phishing test page.
+
+**Workaround.** The shim wraps `fetch` and `XMLHttpRequest.prototype.open`. For code or `.wasm` that names the Chrome ID, a URL they open at the Chrome origin goes to the add-on's own origin. For code or `.wasm` that names `manifest.json`, the conversion stages the shipped manifest, byte for byte, as `lavaduct-chrome-manifest.json`, and in the add-on's pages a request for its own `/manifest.json`, at either origin, reads that copy. Only the URL a request opens is mapped: a Chrome-origin URL in a query string or a body (an OAuth `redirect_uri`) goes out as written. `runtime.getManifest()` is unchanged.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installOwnChromeUrls`; `stageChromeManifest` and CONFIG `ownChromeUrls` and `chromeManifest` in `src/runtime/shim.ts`, called from `buildAddon` in `src/convert.ts`. Commit `3570e02`.
+
+**Tests.** `test/shim-own-chrome-urls.test.js`. Live: `test/firefox-own-chrome-urls.test.js`.
 
 ---
 
@@ -778,6 +804,18 @@ Until `a2ec0f7` the rule only covered the hosts the add-on's CSP `connect-src` n
 
 **Tests.** `test/page-bridge-long-reply.test.js`.
 
+### E12. A message addressed to the add-on's own Chrome ID goes nowhere
+
+**Firefox.** Chrome code that knows its ID passes it to `runtime.sendMessage(id, …)` and `runtime.connect(id, …)`, and Chrome takes that as a message to itself. A converted add-on's ID is its gecko ID, so Firefox looks for another extension with the Chrome ID: "Could not establish connection. Receiving end does not exist", and the port disconnects.
+
+**Symptom.** Compose AI 2.2.2 builds its popup's webext-redux store with `extensionId` set to its hardcoded Chrome ID. The store's port never got the background's state, `store.ready()` never resolved, and the popup stayed blank.
+
+**Workaround.** For a bundle whose code holds its Chrome ID, `runtime.sendMessage` and `runtime.connect` replace a first argument equal to the Chrome ID (any case) with `runtime.id`. A lone string to `sendMessage` is a message, as in Chrome. lavaduct's own `lavaduct-*` files don't count toward the gate.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installOwnChromeIdMessages`; gate `chromeIdLiteral` in `scanUsage` (`src/runtime/shim.ts`, CONFIG `ownIdMessages`). Commit `d2bf45a`.
+
+**Tests.** `test/shim-own-chrome-id-messages.test.js` (vm, and a Firefox run: an extension page reaches its background's `onMessage` and `onConnect` through the Chrome ID).
+
 ---
 
 ## F. APIs Firefox lacks or answers differently
@@ -802,11 +840,15 @@ See [[Runtime Shim]] for how each part is gated. Most parts are only emitted for
 
 **Symptom.** Google sign-in through `getAuthToken` throws; the client ID can't be found even with a polyfill.
 
-**Workaround.** `getAuthToken` runs Google's OAuth flow through `launchWebAuthFlow` with Firefox's loopback redirect (`http://127.0.0.1/mozoauth2/<id>`), sending `prompt=none` when the call isn't interactive. Tokens are cached in `storage.session`, so the cache survives the event page being suspended. The client ID and scopes come from fetching the packaged `manifest.json`. `onSignInChanged` exists and never fires.
+**Workaround.** `getAuthToken` runs Google's OAuth flow through `launchWebAuthFlow` with Firefox's loopback redirect (`http://127.0.0.1/mozoauth2/<id>`), sending `prompt=none` when the call isn't interactive. Tokens are cached in `storage.session`, so the cache survives the event page being suspended. The client ID and scopes come from fetching the packaged `manifest.json`. `onSignInChanged` exists and never fires. The flow works only for an OAuth client that allows the loopback redirect, and the clients Chrome extensions ship don't.
 
-**Source.** `src/runtime/firefox-compat-shim.js` `installIdentity`, `loopbackRedirect`, `oauthConfig`. Commit `d8947c5`.
+Firefox's half works. `launchWebAuthFlow` takes the redirect it watches for from the auth URL's `redirect_uri` parameter, or `getRedirectURL()` when there is none, and refuses any other value ("redirect_uri not allowed"). It allows two prefixes only, `https://<hash>.<redirect domain>/` and `http://127.0.0.1/mozoauth2/<hash>`, so a loopback with a port is refused. Firefox first fetches the auth URL itself and resolves without a window if that fetch is redirected to the redirect URL. Otherwise it opens a window and stops the first request whose URL starts with it, from a page navigation or a 302. In Firefox 160 this worked with nothing listening on port 80; with a listener there the flow still resolved, but the request reached the listener first.
 
-**Tests.** `test/shim-identity.test.js`: all eight, including "getAuthToken runs Google's flow through the loopback redirect with the manifest's client and scopes" and "the token cache survives the event page being suspended".
+Google refuses every redirect Firefox can intercept for a Chrome extension's client. The loopback gets `invalid_request` ("The version of the app you're using doesn't include the latest security features to keep you protected…"), with `response_type=token` or `code`. `getRedirectURL()`'s `https://<hash>.extensions.allizom.org/` gets `redirect_uri_mismatch`, and so does Chrome's `https://<id>.chromiumapp.org/`, which Firefox couldn't intercept anyway. That held in November 2026 for the clients of Save to Google Drive, Read Aloud, Checker Plus for Gmail and Awesome Screenshot. In Firefox the flow window shows Google's "Access blocked" page, and an interactive call fails with "User cancelled or denied access." once the window is closed; a silent call fails with "Requires user interaction". Google sign-in through `getAuthToken` is therefore a limitation ([[Limitations and FAQ]] #8), not something the shim can fix.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installIdentity`, `loopbackRedirect`, `oauthConfig`. Commit `d8947c5`; the comment recording Google's refusal in `c866e4f`.
+
+**Tests.** `test/shim-identity.test.js`: all eight, including "getAuthToken runs Google's flow through the loopback redirect with the manifest's client and scopes" and "the token cache survives the event page being suspended". `test/firefox-identity-loopback.test.js` (`59baf42`), in Firefox: a stand-in provider reached through a DNR redirect answers with a sign-in page, then redirects to the loopback with a token; `getAuthToken` resolves through the flow window, and a second, silent call comes from the cache.
 
 ### F3. Favicon URLs
 
@@ -864,11 +906,11 @@ See [[Runtime Shim]] for how each part is gated. Most parts are only emitted for
 
 **Symptom.** A background that adds user-script listeners at startup throws or misses them for the session. Tampermonkey's `content.js` reads `chrome.runtime.id` as it loads and failed there.
 
-**Workaround.** Stand-in events collect listeners until `permissions.onAdded` reports `userScripts`, then move them onto Firefox's events. Every script registered for the `USER_SCRIPT` world gets a first code entry that gives its `chrome.runtime` Chrome's `id` and inert `onMessage` and `onConnect`; `getScripts` leaves that entry out. The user still has to grant the permission once (see [[Limitations and FAQ]]).
+**Workaround.** Stand-in events collect listeners until `permissions.onAdded` reports `userScripts`, then move them onto Firefox's events. Every script registered for the `USER_SCRIPT` world gets a first code entry, the world's prelude, that gives its `chrome.runtime` Chrome's `id`, `lastError`, an `onMessage` the add-on's tab messages reach (F31) and an inert `onConnect`; `getScripts` leaves that entry out. The prelude also makes the world's CustomEvents and globals look like Chrome's (F32). The user still has to grant the permission once (see [[Limitations and FAQ]]).
 
-**Source.** `src/runtime/firefox-compat-shim.js` `installUserScriptEvents`, `userScriptWorldPrelude`, `wrapUserScripts`. Commit `4473416`.
+**Source.** `src/runtime/firefox-compat-shim.js` `installUserScriptEvents`, `userScriptWorld`, `userScriptWorldPrelude`, `wrapUserScripts`. Commits `4473416`, `b1520e4`, `adb3adf`.
 
-**Tests.** `test/shim-firefox-gaps.test.js`: "user script events wait for Firefox's runtime grant, and keep the listeners added before it", "user scripts get Chrome's runtime.id in their world, and getScripts hides how", "an add-on that never asks for userScripts gets no stand-in events".
+**Tests.** `test/shim-firefox-gaps.test.js`: "user script events wait for Firefox's runtime grant, and keep the listeners added before it", "user scripts get Chrome's runtime.id in their world, and getScripts hides how", "an add-on that never asks for userScripts gets no stand-in events". `test/firefox-user-script-tab-message.test.js`, `test/firefox-user-script-world-event-detail.test.js`.
 
 ### F8. `permissions.*` throws on a permission name Firefox doesn't know
 
@@ -1068,6 +1110,143 @@ On a Firefox before 154 the PAC page is an ordinary extension page and can't com
 **Workaround.** None; it's a console message, not a failure.
 
 **Source.** Seen in the November 2026 hunt (`vendors/tswebextension.js` in AdGuard 5.5.4.58).
+
+**Tests.** None.
+
+### F24. webRequest names a blocked request's error `NS_ERROR_ABORT`, not `net::ERR_BLOCKED_BY_CLIENT`
+
+**Firefox.** `webRequest.onErrorOccurred` reports Firefox's own error names. A request an add-on blocked, with a DNR `block` rule (`ExtensionDNR`'s `applyBlock`) or a blocking webRequest listener's `cancel`, ends with `NS_ERROR_ABORT`, whether the add-on is this one or another. Chrome reports both as `net::ERR_BLOCKED_BY_CLIENT`. The aborts Chrome names `net::ERR_ABORTED` are `NS_BINDING_ABORTED` in Firefox. The details carry no blocking reason. Measured in Firefox 160 against a local server:
+
+| What ended the request | Firefox 160 `details.error` | Chrome |
+|---|---|---|
+| This add-on's DNR `block` rule (image, script, sub_frame, fetch, a redirect's target) | `NS_ERROR_ABORT` | `net::ERR_BLOCKED_BY_CLIENT` |
+| This add-on's webRequest `cancel` (also on `main_frame`) | `NS_ERROR_ABORT` | `net::ERR_BLOCKED_BY_CLIENT` |
+| Another add-on's DNR `block` rule | `NS_ERROR_ABORT` | `net::ERR_BLOCKED_BY_CLIENT` |
+| Navigating away, reload, `window.stop()`, closing the tab, an aborted `fetch` or XHR, a removed iframe, a replaced `img.src`, a stopped or replaced `main_frame` load | `NS_BINDING_ABORTED` | `net::ERR_ABORTED` |
+| DNS failure, reset connection, truncated body | `NS_ERROR_UNKNOWN_HOST`, `NS_ERROR_NET_RESET`, `NS_ERROR_NET_PARTIAL_TRANSFER` | `net::ERR_NAME_NOT_RESOLVED` and others (not translated) |
+| CSP-refused image or fetch | no webRequest event | not measured |
+| `identity.launchWebAuthFlow` stopping its window at the redirect URL (this add-on's flow or another's) | `NS_ERROR_ABORT` (`main_frame`, the flow window's tab) | not a block |
+| A navigation, link, `<a download>`, iframe or top-level `Content-Disposition: attachment` response that becomes a download, finished | `onCompleted`, no error | |
+| The same download cancelled mid-transfer, and a `downloads.download()` cancelled with `downloads.cancel` | no `onErrorOccurred` at all | |
+| A request replaced by an HTTP 302, a webRequest `redirectUrl` or a DNR `redirect` | `onBeforeRedirect`, no error | |
+
+A DNR rule without `resourceTypes` doesn't match `main_frame`, so a DNR-blocked top-level load wasn't measured.
+
+**Symptom.** Ghostery's popup showed "1 Trackers blocked" on bbc.com, where it had blocked 11 trackers (14 requests): it marks a tracker blocked only on `error === "net::ERR_BLOCKED_BY_CLIENT"`. AdGuard's filtering log and statistics page count blocked requests the same way. ZeroOmega counts an aborted request as a proxy error unless it is `net::ERR_ABORTED`.
+
+**Workaround.** For a bundle that names `net::ERR_BLOCKED_BY_CLIENT` or `net::ERR_ABORTED`, the shim wraps `webRequest.onErrorOccurred` listeners and hands them a copy of the details with `NS_ERROR_ABORT` named `net::ERR_BLOCKED_BY_CLIENT` and `NS_BINDING_ABORTED` named `net::ERR_ABORTED`. Every other error keeps Firefox's name, since its Chrome name isn't certain. So does `NS_ERROR_ABORT` on a request to a Firefox identity redirect URL (`https://<hash>.<redirect domain>/`, the domain read off the add-on's own `identity.getRedirectURL()` where it has one, else `extensions.allizom.org`; or `http://127.0.0.1/mozoauth2/`), which is a sign-in flow stopping, not a block (`82f0329`). The add-on's function is wrapped once, keyed by itself, so `removeListener` and `hasListener` keep working. No other source of `NS_ERROR_ABORT` reached a listener in the measurements. A block can't be confirmed per request, because Firefox's details carry no reason and Firefox 160 has no `declarativeNetRequest.onRuleMatchedDebug`, not even for a temporary add-on.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installWebRequestErrorNames`; gate `CHROME_NET_ERROR_RE` in `src/runtime/shim.ts` (CONFIG `webRequestErrorNames`). Commits `f04756a`, `82f0329`.
+
+**Tests.** `test/shim-webrequest-error-names.test.js`. Live: `test/firefox-webrequest-error-names.test.js` (a DNR block, a webRequest cancel, an aborted fetch, a sign-in flow's stopped redirect, a finished and a cancelled download, a redirect).
+
+### F25. webRequest gives a frame's navigation request no `documentId`
+
+**Firefox.** For `main_frame` and `sub_frame` requests, `onBeforeRequest`, `onHeadersReceived`, `onResponseStarted` and `onCompleted` carry no `documentId`: Firefox takes it from the channel's document inner window, which is 0 for a document load. A `sub_frame` request does carry `parentDocumentId`. The new document's ID first appears in `webNavigation.onCommitted`, and `scripting.executeScript({ target: { documentIds: [id] }, injectImmediately: true })` with that ID runs while the document is still `loading`. `scripting` refuses a `documentIds` entry that isn't its frame's current document ("Invalid documentId"). Measured in Firefox 160 with a probe add-on.
+
+**Symptom.** None that needs a workaround. Ghostery's early injection from `onResponseStarted` (it targets `details.documentId`) returns early on the missing ID, and its `webNavigation.onCommitted` injection covers every frame: on bbc.com and theverge.com each main frame got both scriptlet worlds and its CSS through `onCommitted`. The "Invalid documentId" warnings Ghostery logs come from somewhere else. A content script in an iframe's transient `about:blank` document asks the background for cosmetics, and by the time the background injects into `sender.documentId`, Firefox no longer has that document as the frame's current one (`webNavigation.getFrame({ documentId })` already returns null when the message arrives). Ghostery catches the error and forgets the ID.
+
+**Workaround.** None. The shim can't name a document Firefox hasn't created yet, and retargeting to the tab and frame ID at `onResponseStarted` would inject into the document being replaced.
+
+**Source.** A probe in the round of 2026-11-14, and an instrumented copy of Ghostery 10.6.12.
+
+**Tests.** None.
+
+### F26. `tabs.query` refuses Chrome's `frozen` condition
+
+**Firefox.** Chrome 132 added `frozen` to `tabs.query`'s query object. Firefox 160's schema has no such property and throws `Type error for parameter queryInfo (Unexpected property "frozen") for tabs.query.` synchronously, with or without a callback. It is the only key of Chrome's that Firefox's `queryInfo` lacks. Measured with a probe add-on.
+
+**Symptom.** Bardeen 5.1.0 queries `{ frozen: false, discarded: false }` and retries without `frozen` only when the error is Chrome's `Unexpected property: 'frozen'`; in Firefox the call failed.
+
+**Workaround.** For a bundle that names `frozen`, the shim drops `frozen: false` from the query, since Firefox never freezes a tab the way Chrome does, and answers `frozen: true` with no tabs, through the promise or the callback.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installTabsQueryFrozen`; gate `FROZEN_KEY_RE` in `src/runtime/shim.ts` (CONFIG `tabsQueryFrozen`). Commit `e9426e0`.
+
+**Tests.** `test/shim-tabs-query-frozen.test.js` (vm, and a Firefox run).
+
+### F27. Injected files resolve against the calling page
+
+**Firefox.** Firefox resolves a relative path in `scripting.executeScript` `files`, `scripting.insertCSS` and `removeCSS` `files`, `registerContentScripts` and `updateContentScripts` `js` and `css`, and MV2's `tabs.executeScript`, `insertCSS` and `removeCSS` `file` against the page making the call. Chrome resolves them from the extension root. The background isn't affected, because its generated page sits at the root.
+
+**Symptom.** Measured on Firefox 160 from `moz-extension://<uuid>/html/page.html`: `files: ["inject.js"]` ran `html/inject.js`, `insertCSS` and `removeCSS` with `"s.css"` failed with "An unexpected error occurred", and `registerContentScripts` stored `html/reg.js`, which never ran. The shim that lavaduct puts first in each injection (F19) failed the same way: from Loom's `html/videoPreview.html`, `executeScript` answered "Unable to load script: moz-extension://<uuid>/html/lavaduct-compat-shim.js". Loom's own injections come from its worker, at the root, so its shipped flows weren't hit.
+
+**Workaround.** For a bundle that injects files or stylesheets, the shim gives every relative path in those calls a leading `/`, its own file included. Absolute paths and full URLs are left as they are. Firefox's `getRegisteredContentScripts` reports a rooted `/reg.js` as `reg.js`, as Chrome does.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installInjectedScriptShim`, `rootPath`; gates `INJECTS_FILES_RE` and `INJECTS_CSS_RE` in `src/runtime/shim.ts` (CONFIG `rootInjectedPaths`). Commit `d5cc3b4`; the live test's wait for its site tab in `e16cb5d`.
+
+**Tests.** `test/shim-injected-paths-from-root.test.js`, `test/shim-injected-scripts.test.js`. Live: `test/firefox-injected-paths-from-subfolder.test.js` (an MV3 and an MV2 page in a subfolder).
+
+### F28. Events have no `hasListeners()`
+
+**Firefox.** Chrome's events have `hasListeners()`, true when the event has a listener in the context. Firefox's have `addListener`, `removeListener` and `hasListener(fn)` only.
+
+**Symptom.** "chrome.runtime.onMessage.hasListeners is not a function": Brisk Teaching's Datadog content script calls it at top level and stops. Norton's and Avira's password managers call it on `windows.onRemoved` and `history.onVisited` before removing a listener.
+
+**Workaround.** For a bundle that calls `.hasListeners()` with no argument, every event the namespaces hold, up to three levels down, that has none gets one. `addListener` and `removeListener` keep the add-on's functions and pass them on unchanged, so `hasListener` and identity hold, and `hasListeners()` asks the event's own `hasListener` about each kept function. Listeners added before the shim ran aren't counted. An event that already has `hasListeners` (the shim's own) keeps it. An emitter's `hasListeners("name")` doesn't trip the gate.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installEventHasListeners`, `forEachNamespaceEvent` (shared with the falsy-filter wrapper of F16); gate `HAS_LISTENERS_CALL_RE` in `src/runtime/shim.ts` (CONFIG `eventHasListeners`). Commit `70ab179`.
+
+**Tests.** `test/shim-event-has-listeners.test.js`.
+
+### F29. No `downloads.onDeterminingFilename`
+
+**Firefox.** No such event. Firefox takes a download's filename in `downloads.download()`, before the download has an ID, so Chrome's order (the call answers with the ID, then listeners suggest a name for it) can't be reproduced.
+
+**Symptom.** Image Downloader 4.5.12 checks `chrome.downloads.onDeterminingFilename.hasListener` before it downloads; the check threw and took the whole batch with it.
+
+**Workaround.** The shim defines the event, and it never fires, so downloads keep Firefox's own filenames, as they would in Chrome with no suggestion. An add-on that renames downloads there loses the renaming: Image Downloader's folder and rename options don't apply.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installDeterminingFilename`, in every context with `downloads`. Commit `6f4a845`.
+
+**Tests.** `test/shim-downloads-determining-filename.test.js`.
+
+### F30. `management` gives no `homepageUrl` without a `homepage_url`
+
+**Firefox.** `management.getSelf()` and `management.get()` leave `homepageUrl` out when the manifest has no `homepage_url`. Chrome gives an extension updated from the Web Store, without a `homepage_url` of its own, its store detail page there. That comes from Chromium's source (`ManifestURL::GetHomepageURL`) and wasn't checked in a Chrome.
+
+**Symptom.** BlockSite 8.0.1's install analytics read `getSelf().homepageUrl.length` and threw.
+
+**Workaround.** For an add-on converted from the Web Store (its original `update_url` is the store's, and it declares no `homepage_url`) whose code reads `homepageUrl`, `getSelf()` and `get()` fill in `https://chromewebstore.google.com/detail/<chrome id>` for the add-on itself, only when Firefox gives none.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installHomepageUrl`; gate `HOMEPAGE_URL_RE` in `src/runtime/shim.ts` (CONFIG `webStoreHomepage`, set by `buildAddon` in `src/convert.ts`). Commit `4e4a005`.
+
+**Tests.** `test/shim-management-homepage-url.test.js`.
+
+### F31. `tabs.sendMessage` never reaches the `USER_SCRIPT` world
+
+**Firefox.** Chrome delivers a message sent to a tab to every context of the extension in the tab's frames that has a listener, a `USER_SCRIPT` world with messaging included (`NativeRendererMessagingService::DispatchOnConnectToScriptContext` in Chromium). Firefox 160 delivers it to content scripts only: with only a user script listening, `tabs.sendMessage` rejects "Could not establish connection. Receiving end does not exist.", and the world has no `runtime.onMessage` to listen with (F7).
+
+**Symptom.** Violentmonkey 2.50.0's `GM_xmlhttpRequest` never answered in content mode: the request reached the server, but its background sends the response to the tab (`HttpRequested`), where only `injected.js` in the user-script world listens. Tampermonkey's `content.js` and Surfingkeys' `api.js` listen there too.
+
+**Workaround.** The world's prelude keeps the `onMessage` listeners. Once user scripts are registered, `tabs.sendMessage` from the add-on's pages also sends the message, as JSON (Chrome's serialization), to those listeners through `userScripts.execute` in each `USER_SCRIPT` world (`worldId`) of the targeted frames (`frameId`, `documentId`, or all frames). `sendResponse`, `return true` and a returned promise answer as in Chrome, and a rejected promise rejects the sender. The first answer, from content scripts or user scripts, is the answer. When only user scripts listened and none answered, a promise resolves `undefined` and a callback gets lastError "The message port closed before a response was received.", as in Chrome (`one_time_message_handler.cc`); content scripts' answers stay as Firefox gives them. `tabs.connect` ports still don't reach the world, and `onConnect` stays inert.
+
+It costs a `getScripts` and one `userScripts.execute` per world for each `tabs.sendMessage` to a tab while user scripts are registered. With all frames targeted, Firefox also logs "Content Script execution in moz-extension document has been deprecated and it has been blocked" for each of the add-on's own frames in the tab (Surfingkeys' options page and its `frontend.html` frame); nothing else happens there.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `userScriptWorld`, `deliverToUserScripts`, `firstAnswer`, `installUserScriptTabMessages`; `wrapUserScripts` keeps Firefox's own `execute` and `getScripts` for it. Commit `adb3adf`.
+
+**Tests.** `test/firefox-user-script-tab-message.test.js` (Firefox-driven).
+
+### F32. The `USER_SCRIPT` world has `cloneInto`, and CustomEvent details it can't use
+
+**Firefox.** Chrome structured-clones a `CustomEvent` detail into the world that reads it (`WorldSafeV8ReferenceInternal::ToWorldSafeValue` in Blink), and defines no `cloneInto`, `exportFunction` or `createObjectIn` in the user-script world. Firefox 160 defines all three there. It hands the world the page's detail through an Xray that refuses the world's objects as property values ("Not allowed to define cross-origin object as property on [Object] or [Array] XrayWrapper"), gives it a content script's detail unreadable ("Permission denied to access property"), and gives the page the world's own details unreadable.
+
+**Symptom.** Violentmonkey's Chrome build checks for `cloneInto`, so in Firefox it takes its Firefox path, written for Firefox's content scripts. Its `HttpRequest` drops the prototype of the page's message and sets `msg.ua` on it, which Firefox refuses, so a page-mode `GM_xmlhttpRequest` never even sent its request.
+
+**Workaround.** The world's prelude clones a detail from another world into this one when it is read, once per event, and gives an event the world creates a clone in the page's compartment while the world keeps reading its own object, as J7 does for content scripts. It also deletes `cloneInto`, `exportFunction` and `createObjectIn` from the world, so a Chrome build takes its Chrome path. A detail `cloneInto` refuses (one holding a function) reads as before.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `userScriptWorld`. Commit `b1520e4`.
+
+**Tests.** `test/firefox-user-script-world-event-detail.test.js` (Firefox-driven).
+
+### F33. `i18n.getMessage` logs a name its catalog lacks
+
+**Firefox.** For a name missing from the catalog, `getMessage` returns an empty string, as Chrome does, and also logs "Unknown localization message <name>". Chrome says nothing.
+
+**Symptom.** Console noise only. Malwarebytes Browser Guard (`home`, `buttonclose`), The Camelizer (`sidebar_settings_tooltip`), Turn Off the Lights (`desswnightmode*`) and Screenity (`none`) log it; the keys are missing from their own catalogs.
+
+**Workaround.** None needed.
+
+**Source.** Seen in the round of 2026-11-14.
 
 **Tests.** None.
 
@@ -1424,6 +1603,18 @@ Static rulesets are rewritten at conversion (`src/manifest/dnr.ts`, see [[Manife
 
 **Tests.** `test/shim-dnr-domain-not-host.test.js` (in Firefox the call is taken and the rule still blocks). `test/dnr-domain-not-host.test.js` (the transform, a Firefox load, and the static and runtime checks agreeing).
 
+### I13. No `setExtensionActionOptions`
+
+**Firefox.** Firefox can't show matched-rule counts on the toolbar button and has no `declarativeNetRequest.setExtensionActionOptions`. Calling it throws "is not a function".
+
+**Symptom.** Malwarebytes Browser Guard awaits it, to turn the count off, in its install and update handlers, and lost what follows to an unhandled rejection: its uninstall URL, and on update its badge colour, the clearing of stale dynamic rules and a stored flag.
+
+**Workaround.** The shim backfills it with a call that settles, through the promise or the callback, and changes nothing. Firefox's own wins if it ships one. The analyzer reports the API as shimmed.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installActionCountOptions`; `SHIMMED_APIS` in `src/manifest/compat-data.ts`. Commit `c5272d0`.
+
+**Tests.** `test/shim-dnr-action-count-options.test.js`.
+
 ---
 
 ## J. Content scripts and Xrays
@@ -1508,7 +1699,7 @@ A Firefox content script runs in a sandbox whose `window` and `self` are Xray wr
 
 **Symptom.** Enhancer for YouTube 3.0.19 hands its preferences to its player script as `efyt-init`'s detail. The player script never got them: no control bar, and its `HTMLVideoElement.prototype.play` override refused every play while the preferences were missing, so videos stayed paused at 0:00. Surfingkeys' content script hands its advanced-mode snippets their data the same way.
 
-**Workaround.** For an add-on whose code makes a `CustomEvent` (`new CustomEvent` or `initCustomEvent`), the shim wraps `CustomEvent` and `initCustomEvent` in content scripts to store a `cloneInto` copy of an object detail in the page's compartment. A `detail` getter defined on the content script's Xray of `CustomEvent.prototype` returns the original object, so the add-on's own listeners keep its identity, and the page's prototype isn't touched. A detail `cloneInto` refuses, such as one holding a function, is passed as before. The user-script world reads the page's copy too, which is what Surfingkeys' snippets needed.
+**Workaround.** For an add-on whose code makes a `CustomEvent` (`new CustomEvent` or `initCustomEvent`), the shim wraps `CustomEvent` and `initCustomEvent` in content scripts to store a `cloneInto` copy of an object detail in the page's compartment. A `detail` getter defined on the content script's Xray of `CustomEvent.prototype` returns the original object, so the add-on's own listeners keep its identity, and the page's prototype isn't touched. A detail `cloneInto` refuses, such as one holding a function, is passed as before. The user-script world gets its own clone of any detail it reads (F32).
 
 **Source.** `src/runtime/firefox-compat-shim.js` `installPageEventDetail`; gate `CUSTOM_EVENT_RE` in `src/runtime/shim.ts` (CONFIG `pageEventDetail`). Commit `d0515d8`.
 
@@ -1542,13 +1733,63 @@ A Firefox content script runs in a sandbox whose `window` and `self` are Xray wr
 
 **Firefox.** Firefox 160's `about:home` and `about:newtab` embed `https://prod-games-particle.merino.prod.webservices.mozgcp.net/index.html`. An `all_frames` content script runs in that frame, but its top is a privileged `about:` page where no content script runs. Chrome's new tab page has no such frame.
 
-**Symptom.** Immersive Translate's frame bridge asks `window.top` to register each subscriber and waits 30 seconds. In that frame nobody answers, so every new tab logs four "[frame-bridge] register subscriber failed … Failed to get response within 30000ms" errors. Frames of ordinary pages register within 10 ms.
+**Symptom.** Immersive Translate's frame bridge asks `window.top` to register each subscriber and waits 30 seconds. In that frame nobody answers, so every new tab logs four "[frame-bridge] register subscriber failed … Failed to get response within 30000ms" errors. Frames of ordinary pages register within 10 ms. Avast Online Security's cookie-consent content script (`all_frames`) messages its background from that frame, and the background reads `sender.tab.url`, which is undefined there: "can't access property "url", sender.tab is undefined".
 
 **Workaround.** None needed; the errors are noise.
 
 **Source.** Seen in the November 2026 hunt.
 
 **Tests.** None.
+
+### J11. A content script can assign a console method only once
+
+**Firefox.** A content script's `console` is the page's, seen through an Xray (`window.console === console`, and `console.wrappedJSObject` exists). The first plain assignment to one of its methods leaves an expando that is neither writable nor configurable, so a second assignment is ignored, or throws `"error" is read-only` in strict code, and a later `defineProperty` can't fix it. Defining the method with `writable: true` first keeps it assignable. Chrome's isolated world has its own console, whose methods stay writable. Measured in Firefox 160 with a probe add-on that had no lavaduct code in it.
+
+**Symptom.** Brisk Teaching 1.0.436 wraps `console.error` with `Object.assign(console, …)` in each of its content scripts, and every one after the first died at the top. StayFocusd 4.6.25's five content scripts each wrap console through Bugsnag (`console[b]=`), with the same result. In a `--debug` build the debug ring's own tee made the first assignment, so even the first script died.
+
+**Workaround.** In content scripts, for a bundle that assigns to console or passes it on (`console.x =`, `console[k] =`, `Object.assign(console, …)`, `(console)`), the shim defines each console method as a writable, configurable expando on the content script's Xray before the add-on runs. The debug ring's tee defines its methods the same way. The page's console is never touched.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installContentConsole`; gate `CONSOLE_PATCH_RE` in `src/runtime/shim.ts` (CONFIG `contentConsole`); `src/runtime/debug-ring.js`. Commit `ddd4019`. A parallel fix made for StayFocusd (`afacb5d`) was replaced by it when the branches merged (`e4d04fc`).
+
+**Tests.** `test/firefox-content-console-assign.test.js` (release and `--debug` builds in Firefox).
+
+### J12. A content script's globals aren't properties of `window`
+
+**Firefox.** A top-level `function f() {}` or `var v` in a content script lands on the sandbox's global; `window.f`, `self.f` and `window.v` are undefined, because `window` and `self` are Xrays to the page's window. The other way works: `window.x = 1` makes a bare `x` resolve, through the sandbox's prototype, unless a `var x` in the sandbox shadows it, in which case `window.x = …` never changes `x`. In Chrome's isolated world `window` is the global, so all of these agree. Measured in Firefox 160 with a probe add-on.
+
+**Symptom.** Liner 7.18.56 declares `function localize()` in its content script and calls `window.localize()` while starting up. It threw "window.localize is not a function" and stopped before it assigned `window.ThemeModel`, which then gave "ThemeModel is not defined". No Liner UI was injected into pages.
+
+**Workaround.** The converter collects the names the manifest's isolated-world content scripts declare with `function` or `var` and also read off `window.` or `self.`. In content scripts the shim defines each one the window doesn't already have as an accessor on the Xray onto the sandbox's own property: reads give what the global holds, or undefined, and writes set the global. Only the add-on's content scripts see it.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installContentGlobals`; `contentGlobalNames` in `src/runtime/shim.ts` (CONFIG `contentGlobals`, from `ShimConfig.contentScripts`, which `convert.ts` passes). Commit `36b195b`.
+
+**Tests.** `test/firefox-content-window-globals.test.js` (the name collection, and a Firefox run).
+
+### J13. A content script's `window` built-ins are the page's
+
+**Firefox.** `self.Reflect`, `window.Object`, `self.Promise` and the other ECMAScript built-ins read through a content script's `window` or `self` are the page's, seen through the Xray: `self.Object !== Object`, and defining a function on `self.Reflect` throws "Not allowed to define cross-origin object as property on [Object] or [Array] XrayWrapper". `globalThis` is the script's own sandbox, whose built-ins are its own. Chrome's isolated world has `window.Reflect === Reflect`. Measured in Firefox 160 with a probe add-on. J2's `Function("return this")` lookup is the same Xray seen from another side.
+
+**Symptom.** reflect-metadata, which tsyringe and inversify load, takes `self` as its global and defines its functions on `root.Reflect`. Avast Online Security's content script died on that line on every page, before any of its features started.
+
+**Workaround.** In content scripts the shim puts accessors for the ECMAScript built-ins (`Object`, `Array`, `Reflect`, `Symbol`, `Promise`, `Map`, `Set`, `JSON`, `Math`, the errors, the typed arrays and the rest) on the Xray, reading and writing the sandbox's own globals, so `self.Reflect === Reflect` and a script's own `var Map` is what `window.Map` gives, as in Chrome. Only this add-on's content scripts see them, never the page. `Function` stays the page's, so code it builds keeps running under the page's CSP, and so do the window's web APIs (`fetch`, the DOM interfaces). The part is emitted only for a bundle that writes onto a built-in through a global alias (`root.Reflect = …`, `defineProperty(root.Reflect, …)`, `global.Symbol.observable = …`, reflect-metadata's shape), and never for a Firefox-aware bundle that names `wrappedJSObject`, `cloneInto`, `exportFunction` or `XPCNativeWrapper`, since such code may build values for the page with `new window.Object()` or `window.Uint8Array` on purpose. J12's names skip any name `window` already has, so the two never define the same property. J8 (`parent.Symbol`) stays open: only `window` and `self` get the built-ins.
+
+An A/B of 13 content-script-heavy extensions, frozen v0.1.3 against the merged build, showed no new errors; the gate fired for Avast, Evernote, Immersive Translate, Read Aloud, Speechify and tactiq.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installContentWindowBuiltins`; gates `BUILTIN_ALIAS_WRITE_RE` and `FIREFOX_AWARE_RE` in `src/runtime/shim.ts` (CONFIG `contentWindowBuiltins`). Commit `4628565`, narrowed in `8a23ee6`.
+
+**Tests.** `test/shim-content-window-builtins.test.js`. Live: `test/firefox-content-window-builtins.test.js`.
+
+### J14. A window method called without the window throws in a content script
+
+**Firefox.** A content script's `window` is an Xray to the page's window, and its own global isn't a Window. `const st = window.setTimeout; st(f)`, or the same method called on the global, throws "'setTimeout' called on an object that does not implement interface Window", and so do `requestAnimationFrame` and `addEventListener`. Chrome's isolated world is a Window, and a method called without a receiver runs on it. Measured in Firefox 160 with a probe add-on.
+
+**Symptom.** Bugsnag keeps `window.setTimeout` and calls it bare, so every timer in StayFocusd's content scripts threw, 13 times in its `ad-finder.js` alone.
+
+**Workaround.** For a bundle that takes such a method by name or reads it off `window` or `self` without calling it, the shim gives the Xray window its own copies of the common Window methods: the timers, animation-frame and idle callbacks, `queueMicrotask`, `fetch`, `atob`, `btoa`, `getComputedStyle`, `getSelection`, `matchMedia`, `structuredClone` and the three EventTarget methods. Each runs Firefox's method on the window when it is called with no receiver or with the global. The page never sees them.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installWindowMethodReceivers` (`WINDOW_METHODS`); gate `WINDOW_METHOD_TAKEN_RE` in `src/runtime/shim.ts` (CONFIG `windowMethodReceivers`). Commit `c5a65ce`.
+
+**Tests.** `test/firefox-content-window-method-receiver.test.js`.
 
 ---
 
