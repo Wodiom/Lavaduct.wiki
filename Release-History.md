@@ -8,7 +8,7 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ## Unreleased
 
-The hunt of 2026-11-14, merged into `main` the same day from `hunt3/*` branches (`main` at `c478d27`, from v0.1.3 at `324ac86`). Four slices took on gaps the earlier hunts had left open: self URLs built from the add-on's ID, indirect `importScripts`, ad blockers' counts of blocked requests, and the user-script world. Three more converted 50 Web Store extensions no round had run, in headless Firefox 160.0 ([[Tested Extensions]]). Each fix has a regression test. One finding needed no code: Google refuses every redirect Firefox can intercept for a Chrome extension's OAuth client, so Google sign-in through `getAuthToken` doesn't work, and the wiki said it did ([[Firefox Quirks]] F2).
+The hunt of 2026-11-14, merged into `main` the same day from `hunt3/*` branches (`main` at `301fdf8`, from v0.1.3 at `324ac86`). Four slices took on gaps the earlier hunts had left open: self URLs built from the add-on's ID, indirect `importScripts`, ad blockers' counts of blocked requests, and the user-script world. Three more converted 50 Web Store extensions no round had run, in headless Firefox 160.0 ([[Tested Extensions]]). Each fix has a regression test. One finding needed no code: Google refuses every redirect Firefox can intercept for a Chrome extension's OAuth client, so Google sign-in through `getAuthToken` doesn't work, and the wiki said it did ([[Firefox Quirks]] F2).
 
 ### Converting
 
@@ -36,7 +36,7 @@ The hunt of 2026-11-14, merged into `main` the same day from `hunt3/*` branches 
 ### Tests
 
 - Run `getAuthToken`'s loopback flow end to end in Firefox against a stand-in provider (`59baf42`), and say in its comment that Google refuses both redirects for a Chrome extension client (`c866e4f`).
-- Wait for the injected-paths test's site tab to load instead of assuming it exists (`e16cb5d`).
+- Wait for the injected-paths test's site tab to load instead of assuming it exists (`e16cb5d`), and for both console probes' reports in the console test, which a retried tab can send twice (`301fdf8`).
 
 ---
 
