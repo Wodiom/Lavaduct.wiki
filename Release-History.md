@@ -6,6 +6,40 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ---
 
+## Unreleased
+
+The hunt of 2026-11-14, merged into `main` the same day from `hunt3/*` branches (`main` at `7c32d09`, from v0.1.3 at `324ac86`). Four slices took on gaps the earlier hunts had left open: self URLs built from the add-on's ID, indirect `importScripts`, ad blockers' counts of blocked requests, and the user-script world. Three more converted 50 Web Store extensions no round had run, in headless Firefox 160.0 ([[Tested Extensions]]). Each fix has a regression test. One finding needed no code: Google refuses every redirect Firefox can intercept for a Chrome extension's OAuth client, so Google sign-in through `getAuthToken` doesn't work, and the wiki said it did ([[Firefox Quirks]] F2).
+
+### Converting
+
+- Hoist the scripts a worker loads through `importScripts.call`, `.apply` or a function forwarding to it, such as Closure's safe importScripts, which loads Google Dictionary's mustache.js (`10f7338`). See [[Firefox Quirks]] A2.
+- List a worker's webpack chunks that start with Sentry's debug-ID snippet (`e574bca`), and only the chunks the worker can reach when its pages' build shares the chunk global and file names (`1986b1d`). Bardeen's engine loads. See A3.
+- Guard a worker's `window` assignment through a bundler's name for the global, in its hoisted scripts too (`b396dba`). BlockSite's and NaturalReader's backgrounds start. See A5.
+- Accept the event page's path where a bundle compares a location's pathname with its worker script's (`c42d4e4`), and answer yes to the worker test an MV3 branch picks, in a module worker's imports too (`ca799b8`). Magical's background runs, and StayFocusd's stops messaging itself. See A9.
+- Resolve `chrome-extension://${…}` URLs whose host turns out at runtime to be the add-on's own ID, wherever they sit in a template (`9c4dd64`), and URLs built from its own Chrome ID that name a packaged file (`7bc5062`). Loom's fonts and Monica's and Compose AI's images load. See D3.
+- Stage the manifest the extension shipped with as `lavaduct-chrome-manifest.json`, for code that reads it back (`3570e02`). See D10.
+
+### Analysis
+
+- Classify `importScripts` calls with the converter's own classifier, so calls through `call`, `apply` and forwarders count as hoisted when their URLs are literals (`10f7338`).
+- Report `declarativeNetRequest.setExtensionActionOptions` as shimmed (`c5272d0`).
+
+### The shim and the bridges
+
+- Name a blocked request's error `net::ERR_BLOCKED_BY_CLIENT` and an aborted one `net::ERR_ABORTED` in `webRequest.onErrorOccurred`, as Chrome does, for bundles that check for them (`f04756a`), and keep Firefox's name for a sign-in flow's stopped redirect (`82f0329`). Ghostery's "Trackers blocked" count and AdGuard's statistics count Firefox's blocks. See F24.
+- Send messages addressed to the add-on's own Chrome ID to itself (`d2bf45a`), and serve its own files at its Chrome origin and its manifest as shipped (`3570e02`). Compose AI's popup and McAfee WebAdvisor's background start. See E12, D10.
+- Answer `tabs.query`'s `frozen` condition (`e9426e0`), give events `hasListeners()` (`70ab179`), give downloads an `onDeterminingFilename` that never fires (`6f4a845`), give a Web Store add-on its store page as `management`'s `homepageUrl` (`4e4a005`), and settle `declarativeNetRequest.setExtensionActionOptions` (`c5272d0`). See F26, F28 to F30, I13.
+- Inject files and stylesheets from the add-on's root, where Firefox resolves them against the calling page (`d5cc3b4`). See F27.
+- Content scripts: keep console methods assignable (`ddd4019`; StayFocusd's parallel fix `afacb5d` gave way to it in the merge), make the script's own globals readable off `window` (`36b195b`), give `window` the script's own built-ins where code writes onto one, never in Firefox-aware code (`4628565`, `8a23ee6`), and run window methods called without the window (`c5a65ce`). Liner, Avast Online Security and StayFocusd's content scripts run. See J11 to J14.
+- User scripts: clone CustomEvent details across the USER_SCRIPT world and hide its `cloneInto` (`b1520e4`), and deliver `tabs.sendMessage` to the world's `onMessage` (`adb3adf`). Violentmonkey's `GM_xmlhttpRequest` answers. See F31, F32.
+
+### Tests
+
+- Run `getAuthToken`'s loopback flow end to end in Firefox against a stand-in provider (`59baf42`), and say in its comment that Google refuses both redirects for a Chrome extension client (`c866e4f`).
+- Wait for the injected-paths test's site tab to load instead of assuming it exists (`e16cb5d`).
+
+---
+
 ## v0.1.3, 2026-11-12
 
 The overnight half of the 2026-11-11 hunt, merged on 2026-11-12 from `hunt2/*` branches. Its slices converted about a hundred Chrome Web Store and corpus extensions in headless Firefox 160, drove Claude in Chrome's browser tools, ran every install route on Nightly, Developer Edition, Beta and ESR, and fuzzed the manifest transform with 664 manifests ([[Tested Extensions]]). Each fix has a regression test. CI then caught a Windows-only hang: `taskkill` can't close the headless Firefox the first-window test starts, so the test now kills the profile's lock holder instead (`3521f0b`).
