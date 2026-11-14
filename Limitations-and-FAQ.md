@@ -121,11 +121,13 @@ A `regexFilter` that uses RE2 syntax JavaScript also parses, but differently, is
 
 ### 8. Sign-in that depends on the Chrome extension's identity
 
-**What breaks.** Anything a server ties to the Chrome extension's origin or ID: an OAuth redirect URI registered as `chrome-extension://<id>/...`, a site that lets only `chrome-extension://<id>` frame it, a backend that accepts only that origin, `identity.getAuthToken` with a Google OAuth client that only knows the Chrome extension.
+**What breaks.** Anything a server ties to the Chrome extension's origin or ID: an OAuth redirect URI registered as `chrome-extension://<id>/...`, a site that lets only `chrome-extension://<id>` frame it, a backend that accepts only that origin, and Google sign-in through `identity.getAuthToken`, whose OAuth client is registered for the Chrome extension.
 
 **Why.** A Firefox add-on's pages live at `moz-extension://<random UUID>`, different on every install, and the registration is on someone else's server. lavaduct leaves concrete `chrome-extension://<id>` URLs in the code alone for exactly this reason: rewriting a registered redirect URI turns a working flow into "redirect URI not supported".
 
-**What you can do.** lavaduct covers the common shapes when the Chrome ID is known. It sends the Chrome origin on the add-on's own requests to every host it has access to, and lets the add-on's own pages frame a site that allows the Chrome origin. For that one frame, the site's CSP is cut down to its `frame-ancestors` (plus the add-on), `object-src` and `base-uri`; the README's "What the converter relaxes" spells out the trade-off. A `runtime.id` origin the code sends as a referer header becomes the Chrome origin too. `getAuthToken` runs Google's flow through Firefox's loopback redirect (`http://127.0.0.1/mozoauth2/...`), which works only if the extension's OAuth client allows that redirect. That's the extension developer's setting, not yours. Beyond that, the provider has to accept a Firefox redirect.
+**What you can do.** lavaduct covers the common shapes when the Chrome ID is known. It sends the Chrome origin on the add-on's own requests to every host it has access to, and lets the add-on's own pages frame a site that allows the Chrome origin. For that one frame, the site's CSP is cut down to its `frame-ancestors` (plus the add-on), `object-src` and `base-uri`; the README's "What the converter relaxes" spells out the trade-off. A `runtime.id` origin the code sends as a referer header becomes the Chrome origin too. A URL to the add-on's own Chrome ID that names one of its packaged files resolves to the add-on in Firefox; one that names a page the add-on doesn't ship is taken for a redirect URI and left alone ([[Firefox Quirks]] D3).
+
+`getAuthToken` doesn't get Google sign-in working. It runs Google's flow through Firefox's loopback redirect (`http://127.0.0.1/mozoauth2/...`), and Firefox completes that flow, but Google refuses the loopback for the Chrome extension OAuth clients that extensions ship in their manifest (`invalid_request`), and refuses Firefox's other redirect address as well (`redirect_uri_mismatch`). The sign-in window shows Google's "Access blocked" page. It would take an OAuth client that allows the loopback, which only the extension's developer can create ([[Firefox Quirks]] F2). Beyond that, the provider has to accept a Firefox redirect.
 
 ### 9. Native apps may check who is calling
 
@@ -145,17 +147,17 @@ A `regexFilter` that uses RE2 syntax JavaScript also parses, but differently, is
 
 Even with the grant, userscript managers behave differently in places:
 
-- `@run-at document-start` scripts in Violentmonkey and Tampermonkey often run once the page is already interactive. In Chrome both get their scripts synchronously by reading a blob URL the background created. In Firefox a content script or user-script world can't read the add-on's `blob:moz-extension://` URLs, so they wait for a message instead.
-- Violentmonkey's `GM_xmlhttpRequest` never answers. Firefox gives the user-script world `cloneInto`, so Violentmonkey's Chrome build takes its Firefox code path there, and Firefox refuses one of that path's steps ("Not allowed to define cross-origin object as property on [Object] XrayWrapper"). Tampermonkey's works, for `http://` hosts too since `84661ba` ([[Firefox Quirks]] B12).
+- `@run-at document-start` scripts in Violentmonkey and Tampermonkey often run once the page has loaded. Measured with Violentmonkey 2.50.0 in Firefox 160, such a script ran at `readyState` `complete`, after the page's own inline script. In Chrome both get their scripts synchronously by reading a blob URL the background created. In Firefox a content script or user-script world can't read the add-on's `blob:moz-extension://` URLs, so they wait for a message instead. The data would have to reach the world before the page's first script, which depends on the manager's own registration logic, so lavaduct has no general fix.
+- `tabs.connect` ports don't reach user scripts; Chrome's do. `tabs.sendMessage` does since `adb3adf` ([[Firefox Quirks]] F31), which is how Violentmonkey's `GM_xmlhttpRequest` answers arrive. Tampermonkey's works too, for `http://` hosts since `84661ba` ([[Firefox Quirks]] B12).
 
 ### 11. What the service worker emulation can't do
 
 **What breaks.** A Chrome background is a service worker; in Firefox it's an event page. The shim gives pages `navigator.serviceWorker` and the background `clients`, `registration` and the `message` event, but:
 
 - `navigator.serviceWorker.controller` is the worker, except when the worker handles `fetch`: nothing can answer the pages' fetches the way a worker's fetch handler does, so it stays null there;
-- there's no Push API, and a bundle that uses `pushManager` gets no registration stand-in (it still gets the worker's `state`);
+- there's no Push API, and a bundle that uses `pushManager` gets no registration stand-in (it still gets the worker's `state`). Firebase Cloud Messaging refuses to start in a converted background ("messaging/only-available-in-sw", "messaging/unsupported-browser"), so push-driven features don't arrive (Avira Password Manager);
 - content scripts and the add-on's pages framed in a site get `storage.session` only through a stand-in the background answers, and only for an add-on whose code calls `setAccessLevel`. Each call is a message round trip, and an access level the background sets only in `onInstalled` is lost when Firefox suspends the event page; set it at startup, as Chrome's documentation does;
-- `importScripts` reached indirectly (`self.importScripts.apply(...)`, Closure's safe importScripts, an alias) or behind `self instanceof WorkerGlobalScope` isn't hoisted, so the scripts it loads never run. The analyzer warns about the indirect forms (Google Dictionary's mustache.js);
+- `importScripts` reached through `bind`, an alias or `self["importScripts"]` isn't hoisted, and neither is a call through `apply` or a forwarding function whose URLs aren't string literals the converter can follow (a computed name, a template with an interpolation, a forwarder passed around as a value). The scripts it loads never run, and the analyzer warns. Calls through `call`, `apply` and forwarders like Closure's safe importScripts are hoisted when each URL comes down to one literal ([[Firefox Quirks]] A2). `WorkerGlobalScope` stays undefined in the event page, so code gated on it takes its non-worker branch;
 - Firefox suspends an idle event page after about 30 seconds, even with a content script's port open. The shim keeps it awake while an offscreen document is open, while a `waitUntil` promise is pending, while a debugger session is attached, and while the page bridge waits for an answer; anything else has to survive a restart.
 
 **Why.** Firefox runs no service worker for add-ons.
@@ -168,7 +170,10 @@ Even with the grant, userscript managers behave differently in places:
 
 - `chrome://` pages other than the new tab and shortcuts pages (settings, history, downloads, extensions) can't be opened by an add-on; `tabs.create` and `tabs.update` refuse them. `tabs.update` can't send a tab to Firefox's new tab page either, unless the add-on has its own.
 - `navigator.usb` is undefined, so hardware-wallet flows over WebUSB (Rabby's Ledger code) don't work.
-- `notifications.onButtonClicked` isn't implemented (Lightshot), and `navigator.userAgentData` is Chrome-only (HARPA AI).
+- `notifications.onButtonClicked` isn't implemented (Lightshot, Fireflies, BlockSite), and `navigator.userAgentData` is Chrome-only (HARPA AI).
+- `chrome.tabCapture` and `chrome.desktopCapture` don't exist, so screen and tab recorders can't record (Screenity; Otter.ai's meeting capture).
+- `declarativeNetRequest.getMatchedRules` doesn't exist, so tracker counters built on it show errors or nothing (Avast Online Security's anti-tracking panel, Stands).
+- Firefox fixes a download's filename in `downloads.download()` before the download has an ID, so `downloads.onDeterminingFilename` can't be emulated. The shim defines it as an event that never fires: an add-on that renames downloads there (Image Downloader's folder and rename options) downloads under Firefox's own names ([[Firefox Quirks]] F29).
 - Manifest keys Firefox ignores with a warning include `commands.<name>.global` (no global shortcuts), `action.default_state` (the action starts enabled), `chrome_settings_overrides.startup_pages`, `search_provider` `alternate_urls`, `image_url`, `instant_url` and `prepopulated_id`, `storage.managed_schema`, `oauth2`, `tts_engine`, `file_handlers`, `file_browser_handlers`, `input_components`, `version_name`, `offline_enabled`, `cross_origin_embedder_policy` and `cross_origin_opener_policy`.
 
 **Why.** Firefox's API surface, as recorded in `@mdn/browser-compat-data`.
@@ -192,6 +197,7 @@ Even with the grant, userscript managers behave differently in places:
 - Checker Plus for Gmail expects a script its Chrome manifest only loads in the offscreen document.
 - Tab Session Manager 7.4.0 passes `cookieStoreId` to `tabs.create`, which Firefox refuses without the `cookies` permission. The shim covers the default store; a session saved from container tabs still can't restore into its containers.
 - Total Adblock reads `contentSettings`, which Firefox doesn't have.
+- Touch VPN 5.0.23's Chrome build refuses Firefox itself: after a user-agent check its PAC generation throws "firefox not supported". The vendor ships a separate Firefox add-on.
 - MetaMask 13.38.2 picks its Firefox path by user agent and there treats only ports named popup, notification and fullscreen as its UI. The side panel's port (`sidepanel`) is handled as a web page's, so the sidebar waits for an initialization message that never comes and shows "background_init_timeout". The full-screen onboarding page works.
 
 **Why.** The branch was written for another package and another manifest.
@@ -229,6 +235,9 @@ Even with the grant, userscript managers behave differently in places:
 - A manifest path's case is matched to the file on disk, but a page or script that loads a file under the wrong case still misses it in a packed add-on.
 - An input without a Chrome key gets an add-on ID from its name alone, so two different extensions with the same name collide. Pass `--addon-id`.
 - Downloads over 100 MB (Read&Write, Keeper) are refused; download the `.crx` yourself and pass the file.
+- A `chrome-extension://` URL built by concatenation (`"chrome-extension://" + id + "/page.html"`) gets only the `moz-extension:` scheme. When `id` is the add-on's `runtime.id` or its Chrome ID rather than its UUID host, the URL still doesn't resolve as an image, a frame or a tab. Template literals are handled ([[Firefox Quirks]] D3), and a `fetch` or XHR the add-on opens at its own Chrome origin is redirected (D10). A URL built inside WebAssembly or another compiled blob isn't seen by the rewrites at all.
+- `webRequest.onErrorOccurred` reports network failures other than a block or an abort under Firefox's names (`NS_ERROR_UNKNOWN_HOST`, `NS_ERROR_NET_RESET`, …), not Chrome's `net::ERR_*`, because they don't map one to one. Proxy and VPN add-ons that sort failures by Chrome's names (Browsec's Chromium branch, Hola, Urban VPN) may misfile them ([[Firefox Quirks]] F24).
+- webRequest gives no `documentId` for a frame's own navigation request, so an add-on can't inject into the new document before `webNavigation.onCommitted` (F25).
 
 ### 18. What hasn't been proven yet
 
