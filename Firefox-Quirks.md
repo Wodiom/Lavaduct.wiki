@@ -1747,7 +1747,7 @@ A Firefox content script runs in a sandbox whose `window` and `self` are Xray wr
 
 **Symptom.** Brisk Teaching 1.0.436 wraps `console.error` with `Object.assign(console, …)` in each of its content scripts, and every one after the first died at the top. StayFocusd 4.6.25's five content scripts each wrap console through Bugsnag (`console[b]=`), with the same result. In a `--debug` build the debug ring's own tee made the first assignment, so even the first script died.
 
-**Workaround.** In content scripts, for a bundle that assigns to console or passes it on (`console.x =`, `console[k] =`, `Object.assign(console, …)`, `(console)`), the shim defines each console method as a writable, configurable expando on the content script's Xray before the add-on runs. The debug ring's tee defines its methods the same way. The page's console is never touched.
+**Workaround.** In content scripts, for a bundle that assigns to console or passes it on (`console.x =`, `console[k] =`, `Object.assign(console, …)`, `(console)`), the shim defines each console method as a writable, configurable expando on the content script's Xray before the add-on runs. The debug ring's tee defines its methods the same way. The page's console is never touched. DOM prototypes and window methods behave the same way, and J15 covers them.
 
 **Source.** `src/runtime/firefox-compat-shim.js` `installContentConsole`; gate `CONSOLE_PATCH_RE` in `src/runtime/shim.ts` (CONFIG `contentConsole`); `src/runtime/debug-ring.js`. Commit `ddd4019`. A parallel fix made for StayFocusd (`afacb5d`) was replaced by it when the branches merged (`e4d04fc`).
 
@@ -1790,6 +1790,18 @@ An A/B of 13 content-script-heavy extensions, frozen v0.1.3 against the merged b
 **Source.** `src/runtime/firefox-compat-shim.js` `installWindowMethodReceivers` (`WINDOW_METHODS`); gate `WINDOW_METHOD_TAKEN_RE` in `src/runtime/shim.ts` (CONFIG `windowMethodReceivers`). Commit `c5a65ce`.
 
 **Tests.** `test/firefox-content-window-method-receiver.test.js`.
+
+### J15. A content script can assign a DOM prototype or window method only once
+
+**Firefox.** A content script sees the page's window and DOM prototypes through Xrays, and they behave like its console (J11). A method the object owns, such as `EventTarget.prototype.addEventListener`, `XMLHttpRequest.prototype.open`, `Element.prototype.attachShadow` or `window.fetch`, is reported as writable and configurable. The first plain assignment works, but it leaves an expando that is neither writable, configurable nor enumerable, and every later assignment, a re-wrap or a restore of the original alike, throws `"addEventListener" is read-only` in strict code. Other cases keep working. An assignment on an object that only inherits the method (`history.pushState`, `document.querySelector`) makes a writable own expando, unless the prototype already holds a frozen one. An accessor (`window.onerror`) goes through its setter. A `defineProperty` with `writable: true` made before any assignment keeps the member assignable, and the page still sees its native method. Chrome's isolated world has prototypes of its own, which stay writable. Measured in Firefox 160 with a probe add-on that had no lavaduct code in it.
+
+**Symptom.** Instrumentation wraps these in every content script, and sometimes twice in one: Sentry's `fill()` wraps `EventTarget.prototype.addEventListener` from both its DOM and its TryCatch integrations. Magical 3.119.1's content scripts threw `"addEventListener" is read-only` 7 and 9 times on google.com in two runs.
+
+**Workaround.** The conversion collects the members a bundle replaces: `Interface.prototype.member = …`, where the interface name starts with a capital and has at least three characters, and the literal names passed to a fill helper, a function of a few statements (its body at most 1,000 characters) that assigns `obj[name]` for its caller, such as Sentry's minified `function ln(r,o,u){…r[o]=l}` or its newer `try{e[t]=o}catch{…}` form. A member is filed under the interface whose prototype it is assigned on, or under "any object" when the code picks the object. In content scripts only, the shim defines each one, where it is the object's own writable and configurable function, as a writable expando holding the method the object already has: on that interface's prototype, as the content script resolves the name, and for "any object" names on `window` and up the prototype chains of `window`, `document` and its root element, stopping before `Object.prototype`. The page's objects never change. Not covered: a bundle that only reassigns `window.x = …` with no prototype patch or fill helper, and a fill helper with a longer body. With the fix, Magical threw none in 5 runs.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installContentPatchedMembers`; `collectPatchedMembers`, `PROTO_MEMBER_ASSIGN_RE` and `FILL_HELPER_HEAD_RE` in `src/runtime/shim.ts` (CONFIG `contentPatchedMembers`). Commit `ad78774`.
+
+**Tests.** `test/firefox-content-prototype-assign.test.js`: two content scripts each run a Sentry-shaped fill on EventTarget, XHR and `window` plus an `Element.prototype.attachShadow` assignment in Firefox, and the page's methods stay untouched; the collection is checked for both fill forms and for a bundle with no patches.
 
 ---
 

@@ -8,7 +8,7 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ## Unreleased
 
-The hunt of 2026-11-14, merged into `main` the same day from `hunt3/*` branches (`main` at `7c32d09`, from v0.1.3 at `324ac86`). Four slices took on gaps the earlier hunts had left open: self URLs built from the add-on's ID, indirect `importScripts`, ad blockers' counts of blocked requests, and the user-script world. Three more converted 50 Web Store extensions no round had run, in headless Firefox 160.0 ([[Tested Extensions]]). Each fix has a regression test. One finding needed no code: Google refuses every redirect Firefox can intercept for a Chrome extension's OAuth client, so Google sign-in through `getAuthToken` doesn't work, and the wiki said it did ([[Firefox Quirks]] F2).
+The hunt of 2026-11-14, merged into `main` the same day from `hunt3/*` branches (`main` at `c478d27`, from v0.1.3 at `324ac86`). Four slices took on gaps the earlier hunts had left open: self URLs built from the add-on's ID, indirect `importScripts`, ad blockers' counts of blocked requests, and the user-script world. Three more converted 50 Web Store extensions no round had run, in headless Firefox 160.0 ([[Tested Extensions]]). Each fix has a regression test. One finding needed no code: Google refuses every redirect Firefox can intercept for a Chrome extension's OAuth client, so Google sign-in through `getAuthToken` doesn't work, and the wiki said it did ([[Firefox Quirks]] F2).
 
 ### Converting
 
@@ -30,7 +30,7 @@ The hunt of 2026-11-14, merged into `main` the same day from `hunt3/*` branches 
 - Send messages addressed to the add-on's own Chrome ID to itself (`d2bf45a`), and serve its own files at its Chrome origin and its manifest as shipped (`3570e02`). Compose AI's popup and McAfee WebAdvisor's background start. See E12, D10.
 - Answer `tabs.query`'s `frozen` condition (`e9426e0`), give events `hasListeners()` (`70ab179`), give downloads an `onDeterminingFilename` that never fires (`6f4a845`), give a Web Store add-on its store page as `management`'s `homepageUrl` (`4e4a005`), and settle `declarativeNetRequest.setExtensionActionOptions` (`c5272d0`). See F26, F28 to F30, I13.
 - Inject files and stylesheets from the add-on's root, where Firefox resolves them against the calling page (`d5cc3b4`). See F27.
-- Content scripts: keep console methods assignable (`ddd4019`; StayFocusd's parallel fix `afacb5d` gave way to it in the merge), make the script's own globals readable off `window` (`36b195b`), give `window` the script's own built-ins where code writes onto one, never in Firefox-aware code (`4628565`, `8a23ee6`), and run window methods called without the window (`c5a65ce`). Liner, Avast Online Security and StayFocusd's content scripts run. See J11 to J14.
+- Content scripts: keep console methods assignable (`ddd4019`; StayFocusd's parallel fix `afacb5d` gave way to it in the merge), and DOM prototype and window methods too (`ad78774`), make the script's own globals readable off `window` (`36b195b`), give `window` the script's own built-ins where code writes onto one, never in Firefox-aware code (`4628565`, `8a23ee6`), and run window methods called without the window (`c5a65ce`). Liner, Avast Online Security, StayFocusd, Brisk Teaching and Magical's content scripts run. See J11 to J15.
 - User scripts: clone CustomEvent details across the USER_SCRIPT world and hide its `cloneInto` (`b1520e4`), and deliver `tabs.sendMessage` to the world's `onMessage` (`adb3adf`). Violentmonkey's `GM_xmlhttpRequest` answers. See F31, F32.
 
 ### Tests
