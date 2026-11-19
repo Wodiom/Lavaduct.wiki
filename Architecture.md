@@ -53,7 +53,7 @@ src/
 | `convert.ts` | `convert()`, `analyzeExtension()`, and the helpers they share: `load`, `issuesOf`, `buildAddon`, `planRoute`, `chooseRoute`, the three install functions, `sandboxProblem`, `raiseRuleLimit`. Owns the blocking gate, the overlap guard and `STAGE_DIR = "staged_extension"`. | `7420683` |
 | `types.ts` | Shared types only. `ConvertOptions` doubles as the documentation of every pipeline knob. | `18321aa` |
 | `util.ts` | `run(cmd, args)` returns `{code, stdout, stderr}`, never throws on a non-zero exit, and maps a missing binary to code 127. `which()` resolves a command against `PATH` and `PATHEXT` without spawning `which`/`where`. `info`/`ok`/`warn`/`fail` all write to stderr. `moveInto()` is unused inside lavaduct but `lavaduct-persist` imports it. | `18321aa` |
-| `paths.ts` | Asset locations relative to the compiled `paths.js` at the `dist/` root. Only `cli.ts`, `runtime/shim.ts` and `runtime/oauth-bridge.ts` import it. | `18321aa` |
+| `paths.ts` | Asset locations relative to the compiled `paths.js` at the `dist/` root. Only `cli.ts`, `runtime/shim.ts` and `runtime/oauth-bridge.ts` import it. Nothing `lavaduct-persist` bundles may reach it: `test/persist-imports-skip-paths.test.js` walks the built import graph from every module persist imports and fails with the chain (`147ccf8`). | `18321aa` |
 | `name.ts` | `NAME = "lavaduct"`, `ENV_PREFIX = "LAVADUCT"`, `ADDON_ID_SUFFIX`, `CONFIG_FILE`, `DEDICATED_PROFILE`. Renaming the tool is this file plus `package.json` (`78ae9b9`). | `18321aa` |
 | `state.ts` | `stateDir()` and `cacheDir()` per OS, with `LAVADUCT_STATE_DIR`/`LAVADUCT_CACHE_DIR` overrides; `readState`/`writeState` (temp file plus rename). | `18321aa` |
 
@@ -93,7 +93,8 @@ src/
 
 | File | Role | Since |
 |---|---|---|
-| `shim.ts` | The shim's controller. `writeShim` composes the shim from the files below with a JSON config. `injectShimIntoHtmlPages`, `wireBackground` (service worker to event page), `derivePanelPage`, `derivePanelWindowQuery`, `usesDebugger`, `backendHosts`, `workerChunkGlobal`, and the small JS lexer (`walkCode`, `matchBalancedParen`) that `importScripts` hoisting relies on. | `18321aa` |
+| `shim.ts` | The shim's controller. `writeShim` composes the shim from the files below with a JSON config. `injectShimIntoHtmlPages`, `wireBackground` (service worker to event page), `derivePanelPage`, `derivePanelWindowQuery`, `usesDebugger`, `backendHosts`, `workerChunkGlobal`, and the `importScripts` hoisting that relies on `js-scan.ts`. | `18321aa` |
+| `js-scan.ts` | The small JS lexer: `walkCode`, `matchBalanced`, `matchBalancedBrace`, `literalStarts`. Imports nothing, so `input/stage.ts` can use it without pulling in `shim.ts` and `paths.ts`. Moved out of `shim.ts` after 0.1.4's `stage.ts` started importing it from there. | `147ccf8` |
 | `firefox-compat-shim.js` | The shim itself, plain JavaScript, about 2,000 lines. Ships inside every converted add-on. | `d8947c5` |
 | `cdp-emulation.js` | `chrome.debugger` emulated on `scripting`, `tabs`, `webNavigation` and `webRequest`, about 2,100 lines. Spliced into the shim only for add-ons that use the debugger. | `c372485` |
 | `debug-ring.js` | The `--debug` ring buffer logger, spliced in only for `--debug` builds. | `18321aa` |
