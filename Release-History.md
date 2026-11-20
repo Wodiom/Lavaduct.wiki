@@ -6,6 +6,14 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ---
 
+## v0.1.6, 2026-11-20
+
+A fix for the snap Firefox on Linux. `/snap/bin/firefox` links to `/usr/bin/snap`, so following the link mapped Viaduct's `--firefox /snap/bin/firefox` to no install, and conversion on Ubuntu failed with `No Firefox matches`.
+
+- Match `--firefox` against each found install's launcher path, unresolved, before following symlinks (`3c5edb7`). See [[Install and Profiles]].
+
+---
+
 ## v0.1.5, 2026-11-19
 
 A fix for lavaduct-persist's bundle. In 0.1.4, `input/stage.ts` imported the JS scanner from `runtime/shim.ts`, so `firefox/native-hosts.js → input/stage.js → runtime/shim.js → paths.js` brought `import.meta` into the modules persist bundles, and persist's build failed against it.
