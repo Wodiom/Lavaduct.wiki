@@ -319,7 +319,7 @@ Firefox fires `runtime.onInstalled` with `reason: "install"` and `temporary: tru
 
 The version is kept in the background's `localStorage` under `__viaduct_installed_version__`, read and updated once per event page. Firefox doesn't clear a temporary add-on's storage or UUID when it removes it at shutdown, so the record survives a Firefox restart without `extensions.webextensions.keepStorageOnUninstall` or `keepUuidOnUninstall` ([[Firefox Quirks]] M7; seen on release 160, Beta 161, Developer Edition 161 and Nightly 162). Events without `temporary` are never changed, and the wrapped event carries a marker so it is never wrapped twice.
 
-The Viaduct app relies on this behavior (`docs/design.md`, "Used by the Viaduct app"). The key lives in users' profiles, so renaming it would reset every recorded version.
+The apps rely on this behavior (`docs/design.md`, "Used by the Viaduct app"), through `lavaduct-persist`. The key lives in users' profiles, so renaming it would reset every recorded version.
 
 ## Chrome's enum objects
 

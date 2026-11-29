@@ -45,7 +45,7 @@ flowchart TD
 
 ### 1. Extract and identify (`load`)
 
-`info("Extracting <file> …")` is printed first; it is one of the three lines the Viaduct app turns into a progress phase (see [Progress lines](#progress-lines)).
+`info("Extracting <file> …")` is printed first; it is one of the three lines the apps turn into a progress phase (see [Progress lines](#progress-lines)).
 
 - `extractExtension` (`src/input/extract.ts`) uses a directory in place, or detects a zip or CRX by its leading bytes and extracts it into `<scratch>/extension` with the zip reader in `src/zip/read.ts`. lavaduct replaced the `ditto`/`unzip` calls viaduct-cli used, because those are macOS tools and lavaduct runs on Windows and Linux too (`bf53fd0`). For a CRX, the public key from the header goes into `manifest.key` when the manifest has none. Chrome Web Store manifests ship without `key`, and the next step needs it. URL inputs were already downloaded by `cli.ts` before `convert()` runs.
 - `loadManifest` parses `manifest.json` leniently: comments, trailing commas and a BOM are tolerated, as Chrome's own loader allows.
@@ -196,7 +196,7 @@ In a batch each input goes through `convert()` separately. A thrown error or `su
 <a id="progress-lines"></a>
 ## Progress lines
 
-The Viaduct app maps three stderr lines to phases (`docs/design.md`, "Used by the Viaduct app"): `Extracting ` (unpacking, step 1), and `Loaded "` or `Staging clean` (converting, steps 1 and 7). It sets the install phase itself. These strings, `✗`-prefixed errors, the exit codes and the `staged_extension/` folder name (`STAGE_DIR`) are a contract; change them only on purpose and say so in the release notes.
+The apps (the Lavaduct app, and Viaduct for Mac up to 1.5) map three stderr lines to phases (`docs/design.md`, "Used by the Viaduct app"): `Extracting ` (unpacking, step 1), and `Loaded "` or `Staging clean` (converting, steps 1 and 7). They set the install phase themselves. These strings, `✗`-prefixed errors, the exit codes and the `staged_extension/` folder name (`STAGE_DIR`) are a contract; change them only on purpose and say so in the release notes.
 
 > Contract gap: `docs/design.md` says `<dir>/staged_extension/manifest.json` "exists exactly when the conversion succeeded". `stageExtension` recreates the folder only when step 7 runs, so a run that stops earlier (blocking gate, failed route planning, overlap guard) leaves an older run's `staged_extension/manifest.json` in place. A run that stops after step 7 (AMO pending or rejected) has a fresh one but exits `1`.
 

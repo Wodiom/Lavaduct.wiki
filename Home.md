@@ -3,15 +3,15 @@
 **lavaduct** is a command-line tool that converts a Google Chrome extension into a **Firefox add-on** and can install it for you. It unpacks the extension, reports what Firefox will refuse, rewrites the manifest for Firefox, prepends a runtime shim for the `chrome.*` APIs Firefox lacks, and packs the result as an `.xpi`. Then it gets the add-on into Firefox one of three ways: signed by Mozilla through addons.mozilla.org (AMO), installed unsigned into a Firefox build that allows it, or loaded temporarily.
 
 ```
-npm install -g @magicelk235/lavaduct
+npm install -g @wodiom/lavaduct
 lavaduct <input> [options]
 ```
 
-- **Package:** [`@magicelk235/lavaduct`](https://www.npmjs.com/package/@magicelk235/lavaduct) · **Version:** 0.1.2 · **License:** PolyForm Shield 1.0.0
+- **Package:** [`@wodiom/lavaduct`](https://www.npmjs.com/package/@wodiom/lavaduct) (up to 0.1.6 also published as `@magicelk235/lavaduct`) · **Version:** 0.1.2 · **License:** PolyForm Shield 1.0.0
 - **Platform:** macOS, Windows, Linux · **Runtime:** Node.js 22.13+ · no runtime dependencies
 - **Repo:** [magicelk235/Lavaduct](https://github.com/magicelk235/Lavaduct)
 
-lavaduct is the Firefox engine of [viaduct](https://github.com/magicelk235/Viaduct-CLI), which runs it when you pass `--browser firefox`. The Safari engine is [aqueduct](https://github.com/magicelk235/Aqueduct), whose documentation lives in the [Viaduct wiki](https://github.com/magicelk235/Viaduct-CLI/wiki). lavaduct's input handling, manifest parser and analyzer started as copies of the Safari engine's, so the two wikis share some ground.
+lavaduct is a standalone command-line tool, and the engine of the [Lavaduct app](https://github.com/Wodiom/Lavaduct-app) for Windows, Linux and macOS, which converts and installs without a terminal. Viaduct for Mac up to 1.5 reached it through `viaduct --browser firefox` (`@magicelk235/viaduct` 2.x); Viaduct is now Safari only. Its Safari engine, aqueduct, documents itself in the [Viaduct wiki](https://github.com/magicelk235/Viaduct-CLI/wiki). lavaduct's input handling, manifest parser and analyzer started as copies of the Safari engine's, so the two wikis share some ground.
 
 > This wiki is contributor documentation, checked against the source under `src/` and grounded in the git history. Non-obvious behavior cites the commit that introduced it, and the [[Release History]] maps each version to what shipped. Where the README and the code disagree, the page says so; the code wins.
 

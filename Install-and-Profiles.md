@@ -73,7 +73,7 @@ The channel can't come from `defaults/pref/channel-prefs.js` because macOS build
 
 - No selector: the `release` channel if installed, otherwise the first install found. On Linux that means `PATH` order, then snap, then Flatpak.
 - A channel name, with aliases: `stable` → `release`; `dev`, `devedition`, `developer`, `developer-edition` → `aurora`.
-- The `binary` of a discovered install, compared as a resolved path without following symlinks. The snap's `/snap/bin/firefox` links to `/usr/bin/snap`, so the path route can't map it to an install, yet lavaduct-persist's `profiles --json` reports it as the install's path and Viaduct for Linux passes it back as `--firefox`.
+- The `binary` of a discovered install, compared as a resolved path without following symlinks. The snap's `/snap/bin/firefox` links to `/usr/bin/snap`, so the path route can't map it to an install, yet lavaduct-persist's `profiles --json` reports it as the install's path and the Lavaduct app on Linux passes it back as `--firefox`.
 - Anything else is treated as a path via `platform.candidateFromPath()`. A path outside the discovered set is accepted as long as it holds a readable `omni.ja`. On macOS the `.app`, its `Contents/MacOS` folder or the binary all work.
 
 A channel name only finds installs discovery found. On macOS that is `/Applications`, `~/Applications` and what Spotlight indexes, so a Nightly unpacked into `/tmp` or another unindexed folder needs its path.

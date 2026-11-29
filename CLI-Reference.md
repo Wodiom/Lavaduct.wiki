@@ -17,7 +17,7 @@ lavaduct --uninstall <name|id>      # remove an add-on and its data from a profi
 lavaduct --logs <name|id>           # print a --debug build's persisted debug log
 ```
 
-Through the viaduct umbrella the same command line works behind `--browser firefox` (`viaduct <input> --browser firefox --install`). The umbrella strips `--browser` and hands the rest to lavaduct unchanged; see [[Architecture]].
+The Lavaduct app runs this same command line. Viaduct for Mac up to 1.5 reached it behind `--browser firefox` (`viaduct <input> --browser firefox --install`, `@magicelk235/viaduct` 2.x), which strips `--browser` and hands the rest to lavaduct unchanged; see [[Architecture]].
 
 ### What `<input>` accepts
 
@@ -170,7 +170,7 @@ The variable names come from `ENV_PREFIX` in `src/name.ts`.
 
 All diagnostics go to stderr: `›` progress, `✓` success, `!` warnings, `✗` errors (`src/util.ts`). stdout carries only real output: the `--analyze --json` object, the issue list and closing summary of a conversion, `--list` lines, `--logs` entries, `--help` and `--version`. That is what makes `lavaduct x.zip --analyze --json | jq` safe.
 
-Every run that converts or analyzes prints a `lavaduct <version>` line first (hidden by `-q`), because bug reports start with the version. The Viaduct app maps three progress lines to phases (`Extracting `, `Loaded "`, `Staging clean`), so they are part of the contract in `docs/design.md` and change only on purpose; see [[Conversion Pipeline]].
+Every run that converts or analyzes prints a `lavaduct <version>` line first (hidden by `-q`), because bug reports start with the version. The apps map three progress lines to phases (`Extracting `, `Loaded "`, `Staging clean`), so they are part of the contract in `docs/design.md` and change only on purpose; see [[Conversion Pipeline]].
 
 ## Exit codes
 

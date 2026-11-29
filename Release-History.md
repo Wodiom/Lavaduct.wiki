@@ -1,10 +1,14 @@
 # Release History
 
-lavaduct ships to npm as [`@magicelk235/lavaduct`](https://www.npmjs.com/package/@magicelk235/lavaduct) from git tags on [magicelk235/Lavaduct](https://github.com/magicelk235/Lavaduct). This page maps each release to the commits that went into it, newest release first, with the short hash after each line.
+lavaduct ships to npm as [`@wodiom/lavaduct`](https://www.npmjs.com/package/@wodiom/lavaduct) from git tags on [magicelk235/Lavaduct](https://github.com/magicelk235/Lavaduct). Releases up to v0.1.6 were published as [`@magicelk235/lavaduct`](https://www.npmjs.com/package/@magicelk235/lavaduct). This page maps each release to the commits that went into it, newest release first, with the short hash after each line.
 
 See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [[Testing and Debugging]]
 
 ---
+
+## Unreleased
+
+The npm package moves from `@magicelk235/lavaduct` to `@wodiom/lavaduct`, and the README presents lavaduct on its own and as the Lavaduct app's engine rather than as viaduct's Firefox engine (`4f8cd5c`). The code is unchanged. `@magicelk235/lavaduct` stays at 0.1.6 for Viaduct for Mac up to 1.5, whose `@magicelk235/viaduct` 2.x pins it.
 
 ## v0.1.6, 2026-11-20
 

@@ -215,7 +215,7 @@ The `issues` array is shortened here.
 - If extraction or the manifest fails, the output is still JSON: `{ "error": "<message>", "convertible": false }`, exit 1.
 - `--json` without `--analyze` is a usage error (exit 2), and so is `--json` with several inputs.
 
-`docs/design.md` names this payload, with the progress lines and exit codes, as the contract the Viaduct app depends on.
+`docs/design.md` names this payload, with the progress lines and exit codes, as the contract the apps depend on.
 
 ### Report files
 
