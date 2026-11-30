@@ -357,7 +357,7 @@ The add-on can declare Android support (`--platforms android` or `all`), but lav
 
 ## Filing an issue
 
-Open an issue at [magicelk235/Lavaduct](https://github.com/magicelk235/Lavaduct/issues). The repository has no issue templates, so include:
+Open an issue at [magicelk235/Lavaduct](https://github.com/magicelk235/Lavaduct/issues) for the command-line tool. Problems with the Lavaduct app itself go to [Wodiom/Lavaduct-app](https://github.com/Wodiom/Lavaduct-app/issues). magicelk235/Lavaduct has no issue templates, so include:
 
 - the lavaduct version (`lavaduct --version`), your OS, and the Firefox version and channel;
 - the input: a Web Store link, or the extension's name and version;

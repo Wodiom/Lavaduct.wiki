@@ -129,7 +129,7 @@ Other tests skip for reasons of their own:
 
 - **macOS only, needs `/Applications/Firefox.app`:** `firefox-locate` "the local release Firefox requires signing", `zip-read` "reads AppConstants out of Firefox's omni.ja", `firefox-cityhash` "installHash matches this Mac's installs.ini".
 - **POSIX only:** three `firefox-platform` Linux tests (symlinks and `PATH` lookup), `firefox-rdp`'s Unix-socket test, and `firefox-launch` (a shell script plays Firefox).
-- **The maintainer's corpus:** `input-extract` extracts `dark reader.crx` and `Lighthouse.zip` from a hardcoded path on the maintainer's machine (`/Users/magicelk235/Desktop/Projects/aqueduct/test extensions`) and skips with "corpus not present" everywhere else.
+- **The maintainer's corpus:** `input-extract` extracts `dark reader.crx` and `Lighthouse.zip` from a hardcoded path on the maintainer's machine (`/Users/magicelk235/Desktop/Projects/magicelklabs/aqueduct/test extensions`) and skips with "corpus not present" everywhere else.
 
 ---
 

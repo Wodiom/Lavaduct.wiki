@@ -182,7 +182,7 @@ WXT add-ons ask through @webext-core/proxy-service's `isBackground()`: `manifest
 
 **Workaround.** The background records the last version it was told about in its `localStorage` under `__viaduct_installed_version__`. On a temporary load, a repeat of the same version reaches listeners as `reason: "chrome_update"` (Chrome's reason for a browser update, after which extensions redo setup but welcome nobody), and a different version as `"update"` with `previousVersion`. Events without `temporary` pass unchanged. `removeListener` and `hasListener` still work through a `WeakMap` of wrappers.
 
-The record survives a Firefox restart: Firefox doesn't clear a temporary add-on's storage or UUID when it removes it at shutdown (M7), so a reload after a restart also reaches listeners as `"chrome_update"`. The `keepStorageOnUninstall` and `keepUuidOnUninstall` prefs aren't needed for that. The Viaduct app relies on this behavior (see "Used by the Viaduct app" in `docs/design.md`). Code that compares the reason with `runtime.OnInstalledReason.CHROME_UPDATE` needs Chrome's key in Firefox's enum (F4).
+The record survives a Firefox restart: Firefox doesn't clear a temporary add-on's storage or UUID when it removes it at shutdown (M7), so a reload after a restart also reaches listeners as `"chrome_update"`. The `keepStorageOnUninstall` and `keepUuidOnUninstall` prefs aren't needed for that. The Lavaduct app relies on this behavior, as Viaduct up to 1.5 did (see "Used by the Viaduct app" in `docs/design.md`). Code that compares the reason with `runtime.OnInstalledReason.CHROME_UPDATE` needs Chrome's key in Firefox's enum (F4).
 
 **Source.** `src/runtime/firefox-compat-shim.js` `installOnInstalledRepeats`. Commit `2c96733`.
 

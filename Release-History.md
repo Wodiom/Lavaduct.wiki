@@ -8,11 +8,11 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ## Unreleased
 
-The npm package moves from `@magicelk235/lavaduct` to `@wodiom/lavaduct`, and the README presents lavaduct on its own and as the Lavaduct app's engine rather than as viaduct's Firefox engine (`4f8cd5c`). The code is unchanged. `@magicelk235/lavaduct` stays at 0.1.6 for Viaduct for Mac up to 1.5, whose `@magicelk235/viaduct` 2.x pins it.
+The npm package moves from `@magicelk235/lavaduct` to `@wodiom/lavaduct`, and the README presents lavaduct on its own and as the Lavaduct app's engine rather than as viaduct's Firefox engine (`4f8cd5c`). The code is unchanged. `@magicelk235/lavaduct` stays at 0.1.6 for Viaduct for Mac up to 1.5, whose `@magicelk235/viaduct` 2.x installs the newest `@magicelk235/lavaduct` 0.1.x.
 
 ## v0.1.6, 2026-11-20
 
-A fix for the snap Firefox on Linux. `/snap/bin/firefox` links to `/usr/bin/snap`, so following the link mapped Viaduct's `--firefox /snap/bin/firefox` to no install, and conversion on Ubuntu failed with `No Firefox matches`.
+A fix for the snap Firefox on Linux. `/snap/bin/firefox` links to `/usr/bin/snap`, so following the link mapped the `--firefox /snap/bin/firefox` that Viaduct for Linux (now the Lavaduct app) passed to no install, and conversion on Ubuntu failed with `No Firefox matches`.
 
 - Match `--firefox` against each found install's launcher path, unresolved, before following symlinks (`3c5edb7`). See [[Install and Profiles]].
 

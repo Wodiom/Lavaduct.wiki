@@ -6,7 +6,7 @@ This is the contributor overview: how lavaduct is put together, which rules the 
 
 lavaduct is a command-line tool that turns a Chrome extension into a Firefox add-on and gets it into Firefox. It takes a `.zip`, `.crx`, `.xpi`, an unpacked directory, a Chrome Web Store link or a direct download link. It extracts the extension, reports what Firefox will refuse, stages a clean copy, rewrites the sources and the manifest for Firefox, prepends a runtime shim for the `chrome.*` APIs Firefox lacks, and packs an `.xpi`. Then it signs it through AMO, installs it unsigned into a Firefox build that allows that, or loads it temporarily through Firefox's devtools server.
 
-It stands on its own as a CLI and is the engine of the Lavaduct app (Windows, Linux, macOS); see [How the apps run lavaduct](#how-the-apps-run-lavaduct). Viaduct for Mac up to 1.5 ran it through viaduct (`@magicelk235/viaduct` 2.x), a thin umbrella that routed `--browser safari` to aqueduct and `--browser firefox` to lavaduct. lavaduct began as a port: `18321aa` copied viaduct-cli's input handling, manifest parser, analyzer and shim wiring, and the following commits adapted each one to Firefox. Fixes to those shared parts in aqueduct still have to be ported by hand.
+It stands on its own as a CLI and is the engine of the Lavaduct app (Windows, Linux, macOS); see [How the apps run lavaduct](#how-the-apps-run-lavaduct). Viaduct for Mac up to 1.5 ran it through viaduct (`@magicelk235/viaduct` 2.x), a thin umbrella that routed `--browser safari` to aqueduct and `--browser firefox` to lavaduct. lavaduct began as a port: `18321aa` copied viaduct-cli's input handling, manifest parser, analyzer and shim wiring, and the following commits adapted each one to Firefox. Fixes to those shared parts in viaduct's Safari converter (aqueduct from 1.18.1 to 1.18.3, back in viaduct since 3.0) still have to be ported by hand.
 
 ## Tech stack
 
@@ -19,7 +19,7 @@ It stands on its own as a CLI and is the engine of the Lavaduct app (Windows, Li
 | Package | `@wodiom/lavaduct` (published as `@magicelk235/lavaduct` up to 0.1.6), PolyForm-Shield-1.0.0 |
 | Binary | `lavaduct` → `dist/cli.js`; published `files` are `dist` and `README.md` |
 
-lavaduct has no runtime dependencies because the apps run it on the Node they bundle with nothing else installed: Viaduct up to 1.5 runs a copy of `dist/` vendored into `@magicelk235/viaduct`, the Lavaduct app installs the package alone from npm, and `lavaduct-persist` bundles the modules it imports into one file. So zip reading and writing (`node:zlib`), the AMO JWT (`node:crypto`), the devtools protocol (`node:net`), BiDi (global `WebSocket`), Snappy and SpiderMonkey structured-clone decoding are all written in-tree.
+lavaduct has no runtime dependencies because the apps run it on the Node they bundle with nothing else installed: Viaduct up to 1.5 runs it from `@magicelk235/viaduct` 2.x, which installs it next to itself and keeps a copy of `dist/` as a fallback, the Lavaduct app installs the package alone from npm, and `lavaduct-persist` bundles the modules it imports into one file. So zip reading and writing (`node:zlib`), the AMO JWT (`node:crypto`), the devtools protocol (`node:net`), BiDi (global `WebSocket`), Snappy and SpiderMonkey structured-clone decoding are all written in-tree.
 
 ## Source layout
 
@@ -219,13 +219,14 @@ Publishing happens only in CI: a published GitHub Release runs `publish.yml`, wh
 
 The Lavaduct app (Windows, Linux, macOS) installs `@wodiom/lavaduct` from npm with its bundled npm into its data folder and keeps it current, so nothing of lavaduct ships inside the app. It runs `dist/cli.js` on its bundled Node with the same command line as the CLI. A lavaduct release reaches its users once the app's updater picks it up from npm.
 
-Viaduct for Mac up to 1.5 runs lavaduct through `@magicelk235/viaduct` 2.x (the `viaduct-cli` repo), which pins it to an exact version in its `devDependencies` (`"@magicelk235/lavaduct": "0.1.0"` at 2.0.0). Nothing is resolved at install time:
+Viaduct for Mac up to 1.5 runs lavaduct through `@magicelk235/viaduct` 2.x (the `viaduct-cli` repo), which lists it as a caret-range optional dependency (`"@magicelk235/lavaduct": "^0.1.3"` at 2.0.0). It's optional because the same package lists aqueduct, which is `os: darwin`, and a hard dependency would fail `npm install` on Windows and Linux.
 
-- viaduct's `scripts/build.mjs` refuses to build when `node_modules` has a different lavaduct version than the pin. It copies lavaduct's `dist/` (minus `.d.ts`) into `dist/engines/lavaduct/dist/`, next to a stub `package.json` with `name`, `version` and `type`. The stub is there because lavaduct's `--version` reads `../package.json` through `PACKAGE_ROOT`.
+- viaduct's `src/engine.js` walks up from its `dist/` to the nearest `node_modules/@magicelk235/lavaduct` and runs that copy when its version is inside the range and it has `dist/cli.js`. Otherwise it runs the copy bundled in `dist/engines/lavaduct/dist/`, so an install that only kept `dist/` still converts.
+- viaduct's `scripts/build.mjs` makes the bundled copy. It refuses to build unless `node_modules` holds the bottom of the range, then copies lavaduct's `dist/` (minus `.d.ts`) into `dist/engines/lavaduct/dist/`, next to a stub `package.json` with `name`, `version` and `type`. The stub is there because lavaduct's `--version` reads `../package.json` through `PACKAGE_ROOT`.
 - viaduct's `route.js` takes `--browser firefox`, checks for Node 22.13 or newer (exit `1` otherwise), removes `--browser` and passes every other argument through unchanged.
-- viaduct's `forward.js` runs `node dist/engines/lavaduct/dist/cli.js <args>` with inherited stdio, relays SIGINT, SIGTERM and SIGHUP, and exits with lavaduct's code or signal. `--help` gets viaduct's `BROWSER` section appended after lavaduct's own help.
+- viaduct's `forward.js` runs `node <lavaduct>/dist/cli.js <args>` with inherited stdio, relays SIGINT, SIGTERM and SIGHUP, and exits with lavaduct's code or signal. `--help` gets viaduct's `BROWSER` section appended after lavaduct's own help.
 
-`@wodiom/viaduct` 3 is Safari only and has no lavaduct in it, so Viaduct 1.5 users stay on the `@magicelk235/lavaduct` their viaduct 2.x pins.
+`@wodiom/viaduct` 3 is Safari only and has no lavaduct in it. `@magicelk235/lavaduct` stays at 0.1.6, so that is the newest version Viaduct 1.5 users get.
 
 ### What the apps rely on
 

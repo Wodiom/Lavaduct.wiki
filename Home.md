@@ -7,11 +7,11 @@ npm install -g @wodiom/lavaduct
 lavaduct <input> [options]
 ```
 
-- **Package:** [`@wodiom/lavaduct`](https://www.npmjs.com/package/@wodiom/lavaduct) (up to 0.1.6 also published as `@magicelk235/lavaduct`) · **Version:** 0.1.2 · **License:** PolyForm Shield 1.0.0
+- **Package:** [`@wodiom/lavaduct`](https://www.npmjs.com/package/@wodiom/lavaduct) (up to 0.1.6 also published as `@magicelk235/lavaduct`) · **Version:** 0.1.6 · **License:** PolyForm Shield 1.0.0
 - **Platform:** macOS, Windows, Linux · **Runtime:** Node.js 22.13+ · no runtime dependencies
 - **Repo:** [magicelk235/Lavaduct](https://github.com/magicelk235/Lavaduct)
 
-lavaduct is a standalone command-line tool, and the engine of the [Lavaduct app](https://github.com/Wodiom/Lavaduct-app) for Windows, Linux and macOS, which converts and installs without a terminal. Viaduct for Mac up to 1.5 reached it through `viaduct --browser firefox` (`@magicelk235/viaduct` 2.x); Viaduct is now Safari only. Its Safari engine, aqueduct, documents itself in the [Viaduct wiki](https://github.com/magicelk235/Viaduct-CLI/wiki). lavaduct's input handling, manifest parser and analyzer started as copies of the Safari engine's, so the two wikis share some ground.
+lavaduct is a standalone command-line tool, and the engine of the [Lavaduct app](https://github.com/Wodiom/Lavaduct-app) for Windows, Linux and macOS, which converts and installs without a terminal. Viaduct for Mac up to 1.5 reached it through `viaduct --browser firefox` (`@magicelk235/viaduct` 2.x); Viaduct is now Safari only. Viaduct's Safari converter, published as aqueduct from 1.18.1 to 1.18.3 and merged back into viaduct in 3.0, documents itself in the [Viaduct-CLI wiki](https://github.com/magicelk235/Viaduct-CLI/wiki). lavaduct's input handling, manifest parser and analyzer started as copies of the Safari converter's, so the two wikis share some ground.
 
 > This wiki is contributor documentation, checked against the source under `src/` and grounded in the git history. Non-obvious behavior cites the commit that introduced it, and the [[Release History]] maps each version to what shipped. Where the README and the code disagree, the page says so; the code wins.
 
