@@ -2,7 +2,7 @@
 
 `lavaduct` converts a Chrome extension into a Firefox add-on (`.xpi`) and can install it. This page covers every flag, the standalone modes, the config file, environment variables, exit codes and some recipes.
 
-Every flag here is parsed in [`src/cli.ts`](https://github.com/magicelk235/Lavaduct/blob/main/src/cli.ts) with Node's `node:util` `parseArgs` (strict mode, so an unknown flag is a usage error). The command line, the config file and the standalone modes all arrived together in `7420683`. Where the README or `--help` text disagrees with the code, this page follows the code and says so.
+Every flag here is parsed in [`src/cli.ts`](https://github.com/Wodiom/Lavaduct/blob/main/src/cli.ts) with Node's `node:util` `parseArgs` (strict mode, so an unknown flag is a usage error). The command line, the config file and the standalone modes all arrived together in `7420683`. Where the README or `--help` text disagrees with the code, this page follows the code and says so.
 
 ## Synopsis
 
