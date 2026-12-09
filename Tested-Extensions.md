@@ -342,4 +342,4 @@ Apart from Claude in Chrome, nothing behind a login was exercised either: 1Passw
 
 Record a result once you can say what you did and what happened, the way the rows above do. Note the extension's version, the Firefox version and channel, the OS, the install route and the lavaduct version.
 
-For a failure, open an issue at [magicelk235/Lavaduct](https://github.com/Wodiom/Lavaduct/issues) with the `CONVERSION_REPORT.md` from the output folder, and the `--logs` output of a `--debug` build if you can get it. [[Testing and Debugging]] explains how.
+For a failure, open an issue at [Wodiom/Lavaduct](https://github.com/Wodiom/Lavaduct/issues) with the `CONVERSION_REPORT.md` from the output folder, and the `--logs` output of a `--debug` build if you can get it. [[Testing and Debugging]] explains how.

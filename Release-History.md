@@ -1,6 +1,6 @@
 # Release History
 
-lavaduct ships to npm as [`@wodiom/lavaduct`](https://www.npmjs.com/package/@wodiom/lavaduct) from git tags on [magicelk235/Lavaduct](https://github.com/Wodiom/Lavaduct). Releases up to v0.1.6 were published as [`@magicelk235/lavaduct`](https://www.npmjs.com/package/@magicelk235/lavaduct). This page maps each release to the commits that went into it, newest release first, with the short hash after each line.
+lavaduct ships to npm as [`@wodiom/lavaduct`](https://www.npmjs.com/package/@wodiom/lavaduct) from git tags on [Wodiom/Lavaduct](https://github.com/Wodiom/Lavaduct). Releases up to v0.1.6 were published as [`@magicelk235/lavaduct`](https://www.npmjs.com/package/@magicelk235/lavaduct). This page maps each release to the commits that went into it, newest release first, with the short hash after each line.
 
 See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [[Testing and Debugging]]
 
