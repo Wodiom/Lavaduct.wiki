@@ -816,6 +816,18 @@ Until `a2ec0f7` the rule only covered the hosts the add-on's CSP `connect-src` n
 
 **Tests.** `test/shim-own-chrome-id-messages.test.js` (vm, and a Firefox run: an extension page reaches its background's `onMessage` and `onConnect` through the Chrome ID).
 
+### E13. A port's `onDisconnect` runs with `lastError` null
+
+**Firefox.** Chrome says why a port went down through `runtime.lastError` while the port's `onDisconnect` listeners run: "Could not establish connection. Receiving end does not exist." for a `connect` nobody answered, "Specified native messaging host not found." for `connectNative` to a host that isn't installed. Firefox 161 puts the error on `port.error` ("No such native application <name>") and leaves `lastError` null.
+
+**Symptom.** Adobe Acrobat's background checks for its native host with `"Specified native messaging host not found." === chrome.runtime.lastError.message` in `onDisconnect`, and threw "can't access property "message", chrome.runtime.lastError is null". Code that tests `lastError` there never sees the failure.
+
+**Workaround.** For a bundle that reads `lastError` and listens for `onDisconnect`, ports from `runtime.connect`, `runtime.connectNative` and `tabs.connect` get an `onDisconnect` whose listeners run with `lastError` set to the port's error on every namespace. Firefox's native messaging errors are put in Chrome's words (host not found, access forbidden); other messages pass as they are. The add-on's function is wrapped once per port, keyed by itself, so `removeListener` and `hasListener` still find it. Ports handed to `onConnect` listeners aren't wrapped.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installPortDisconnectError`, `chromePortError`; gate `ON_DISCONNECT_RE` and `LAST_ERROR_RE` in `src/runtime/shim.ts` (CONFIG `portDisconnectError`). Commit `0f36797`.
+
+**Tests.** `test/shim-port-disconnect-last-error.test.js`, `test/firefox-port-disconnect-last-error.test.js` (Firefox-driven).
+
 ---
 
 ## F. APIs Firefox lacks or answers differently
@@ -1249,6 +1261,30 @@ It costs a `getScripts` and one `userScripts.execute` per world for each `tabs.s
 **Source.** Seen in the round of 2026-11-14.
 
 **Tests.** None.
+
+### F34. `webNavigation` filters need a url list and nothing else
+
+**Firefox.** Every key of Chrome's `webNavigation` event filter is optional: `addListener(fn, {})` hears every navigation, and keys Chrome doesn't filter on are ignored. Firefox 161's schema requires a non-empty `url` array and refuses any other key: "Type error for parameter filters (Property "url" is required)" or "(Unexpected property "frameType")", thrown from `addListener`.
+
+**Symptom.** Adobe Acrobat registers `onBeforeNavigate.addListener(handler, { frameType: "outermost_frame" })` in the middle of a comma expression in its service worker. The throw ended the statement, so neither that listener nor the ones after it were added.
+
+**Workaround.** For a bundle that names `webNavigation`, every `webNavigation` event's `addListener` takes a filter object without `url` as no filter, and passes one with `url` on as `{ url }` alone. Firefox still checks the url list itself, so an empty list or a wrong type throws as it does in Chrome. The add-on's function goes to Firefox unchanged.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installWebNavigationFilters`; gate `WEB_NAVIGATION_RE` in `src/runtime/shim.ts` (CONFIG `webNavigationFilters`). Commit `0f36797`.
+
+**Tests.** `test/shim-webnavigation-filters.test.js`, `test/firefox-webnavigation-filter.test.js` (Firefox-driven).
+
+### F35. `runtime.lastError` is null, not undefined, when there is no error
+
+**Firefox.** Chrome's `runtime.lastError` is `undefined` outside a failed call's callback. Firefox 161's is `null`, at top level and in a callback that succeeded.
+
+**Symptom.** LastPass turns off the browser's own password saving through `privacy.services.passwordSavingEnabled.set` and checks `void 0 === chrome.runtime.lastError` in the callback, so a change that worked rejects with "Oops, we couldn't update your setting, please do so manually". Found in its code during the round of 2026-12-16; the prompt itself wasn't driven in Firefox.
+
+**Workaround.** For a bundle that compares `lastError` with `undefined` (`void 0`, `undefined` or `typeof`), `runtime.lastError` and `extension.lastError` keep Firefox's getter and setter and read `null` as `undefined`. Reading the property still goes through Firefox's getter, so Firefox's "Unchecked lastError" bookkeeping is unchanged.
+
+**Source.** `src/runtime/firefox-compat-shim.js` `installLastErrorUndefined`; gate `LAST_ERROR_UNDEFINED_RE` in `src/runtime/shim.ts` (CONFIG `lastErrorUndefined`). Commit `0f36797`.
+
+**Tests.** `test/shim-last-error-undefined.test.js`, `test/firefox-last-error-undefined.test.js` (Firefox-driven).
 
 ---
 

@@ -8,7 +8,16 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ## Unreleased
 
-The npm package moves from `@magicelk235/lavaduct` to `@wodiom/lavaduct`, and the README presents lavaduct on its own and as the Lavaduct app's engine rather than as viaduct's Firefox engine (`4f8cd5c`). The code is unchanged. `@magicelk235/lavaduct` stays at 0.1.6 for Viaduct for Mac up to 1.5, whose `@magicelk235/viaduct` 2.x installs the newest `@magicelk235/lavaduct` 0.1.x.
+The npm package moves from `@magicelk235/lavaduct` to `@wodiom/lavaduct`, and the README presents lavaduct on its own and as the Lavaduct app's engine rather than as viaduct's Firefox engine (`4f8cd5c`). `@magicelk235/lavaduct` stays at 0.1.6 for Viaduct for Mac up to 1.5, whose `@magicelk235/viaduct` 2.x installs the newest `@magicelk235/lavaduct` 0.1.x.
+
+The round of 2026-12-16 converted 16 Web Store extensions, loaded each into a headless Firefox 161 and read their errors back, alongside a review of every area of the source:
+
+- `webNavigation` filters without a url list, a port's error as `lastError` in `onDisconnect`, and `lastError` read as `undefined` without an error (`0f36797`). Acrobat's background and LastPass's privacy check ran into them. See [[Firefox Quirks]] E13, F34 and F35.
+- The `runtime.onMessage` wrapper lets go of listeners the add-on removes (`bce08e4`).
+- The webpack chunk check no longer backtracks exponentially on a file with many comments ahead of real code (`1f3e506`).
+- A BiDi start (`--headless`, `--uninstall`) gives up a WebSocket handshake that never finishes at its deadline instead of hanging (`2b8a890`).
+- `CONVERSION_REPORT.md` escapes the extension's strings (`30ec8df`).
+- The unused `moveInto` helper is gone (`560aa51`).
 
 ## v0.1.6, 2026-11-20
 

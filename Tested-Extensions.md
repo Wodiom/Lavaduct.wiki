@@ -14,6 +14,7 @@ None of this is a promise. A new version of the extension, or of Firefox, can ch
 - [The 18-extension round, November 2026](#the-18-extension-round-november-2026)
 - [The overnight round, November 2026](#the-overnight-round-november-2026)
 - [The 2026-11-14 round](#the-2026-11-14-round)
+- [The 2026-12-16 load check](#the-2026-12-16-load-check)
 - [Analyzed or unpacked, not run](#analyzed-or-unpacked-not-run)
 - [Couldn't be downloaded](#couldnt-be-downloaded)
 - [What hasn't been tested](#what-hasnt-been-tested)
@@ -301,6 +302,28 @@ Four extensions picked for this round couldn't be downloaded; they are listed [b
 
 ---
 
+## The 2026-12-16 load check
+
+A bug hunt on 2026-12-16 converted 16 Web Store extensions from their store URLs with the unsigned route and `--no-launch`, loaded each into a headless Firefox 161 on macOS through WebDriver BiDi, opened example.com, and read the browser console for 12 seconds. No UI was opened, so none of these rows gets a status; the column says what the console showed. uBlock Origin Lite, Dark Reader, React Developer Tools and Bitwarden also went through `--install --headless`, which loaded them.
+
+| Extension | Version | Console |
+|---|---|---|
+| Adobe Acrobat | 26.12.1.1 | The background threw on a `webNavigation` filter with `frameType` (F34) and on `lastError` null in a native port's `onDisconnect` (E13); both fixed in `0f36797`. Left: "Promised response from onMessage listener went out of scope" from its own listeners, and its viewer's `featureGroups` of undefined |
+| LastPass | 4.159.0 | Clean. Its code checks `void 0 === chrome.runtime.lastError` after a privacy setting change, which Firefox's null failed (F35, `0f36797`) |
+| Bitwarden | 2026.11.1 | "Could not establish connection. Receiving end does not exist." from its own `sendMessage` calls nobody answers, as in Chrome |
+| uBlock Origin Lite | 2026.1214.1444 | Uncaught `Object { message }` rejections, also with `--no-shim` |
+| Grammarly | 14.1356.0 | Signed-out errors (no session token, 401s) and uncaught `Object { message }` rejections |
+| Loom | 5.5.222 | Uncaught `Object { message }` rejections, "Missing host permission for the tab", a long-running script warning in `js/sw.js` |
+| SponsorBlock | 6.1.6 | Uncaught `Object { message }` rejections |
+| Wappalyzer | 6.12.11 | One uncaught `Object { message }` rejection |
+| Momentum | 2.29.0 | A long-running script warning in `serviceWorker.js` |
+| Tampermonkey | 5.5.1 | One `NetworkError` from a fetch |
+| Dark Reader, React Developer Tools, Google Translate, ColorZilla, Video Speed Controller, Return YouTube Dislike | 4.9.135, 8.0.1, 2.0.18, 4.1, 0.12.0, 4.1.7 | Clean |
+
+The uncaught `Object { message }` rejections have no file or line in Firefox's console, and uBlock Origin Lite logs as many without the shim, so they aren't the shim's; nobody traced them further.
+
+---
+
 ## Analyzed or unpacked, not run
 
 The maintainer keeps a local corpus of Chrome extension archives, shared with the Safari engine. It isn't in the repository: the README and `docs/design.md` say the large corpus stays local, and `.gitignore` excludes a `test extensions/` folder.
@@ -313,7 +336,7 @@ The maintainer keeps a local corpus of Chrome extension archives, shared with th
 
 ## Couldn't be downloaded
 
-Two of the 48 extensions picked for the October round, two picked for the 18-extension round, eleven picked overnight and four picked on 2026-11-14 never arrived from the Web Store:
+Two of the 48 extensions picked for the October round, two picked for the 18-extension round, eleven picked overnight, four picked on 2026-11-14 and one picked on 2026-12-16 never arrived from the Web Store:
 
 | Extension | Web Store ID | What happened |
 |---|---|---|
@@ -325,6 +348,7 @@ Two of the 48 extensions picked for the October round, two picked for the 18-ext
 | QuillBot, Screencastify, MaxAI | not recorded | Google's CDN reset the connection, overnight round |
 | ClearURLs, Cookie AutoDelete, Guardio | not recorded | The store's CRX endpoint declined them, 2026-11-14 round |
 | Page Ruler Redux | `giejhjebcalaheckengmchjekofhhmal` | The store's CRX endpoint returned no package, 2026-11-14 round |
+| JSON Formatter | `bcjindcccaagfpapjjmafapmmgkkhgoa` | The store's CRX endpoint answered 204 for every `prodversion`, and its detail page now redirects to an empty listing, 2026-12-16 |
 
 See [[Input Handling]] for how downloads work.
 

@@ -232,7 +232,7 @@ Some issues only the build can find. They reach `--analyze --json`, `--report` a
 
 Under `--strict` a conversion fails after the build when one of these is a warning, as `--analyze` would.
 
-A conversion always writes `CONVERSION_REPORT.md` into the output directory (`writeReportFile()`). The Markdown has a title, a status line that uses the same blocking count (and wording under `--strict`) as the terminal, version, manifest version, platforms and per-severity counts, then "Removed permissions", "Manifest changes", and the grouped issues tagged `_(shimmed, handled at runtime)_` or `_(auto-fixed)_`. When AMO rejects a submission, its validation messages (category `amo-validation`, with AMO's own severities) and errors (category `amo`) are appended and the report is written again ([[AMO Signing]]).
+A conversion always writes `CONVERSION_REPORT.md` into the output directory (`writeReportFile()`). The Markdown has a title, a status line that uses the same blocking count (and wording under `--strict`) as the terminal, version, manifest version, platforms and per-severity counts, then "Removed permissions", "Manifest changes", and the grouped issues tagged `_(shimmed, handled at runtime)_` or `_(auto-fixed)_`. The title's name and each issue's message and fix are Markdown-escaped, since they quote the extension's own strings (`__MSG_name__`, `<all_urls>`, `*://*/*`), which would otherwise render as emphasis or HTML or, in a crafted manifest, as links (`30ec8df`, `test/report-markdown-escape.test.js`). When AMO rejects a submission, its validation messages (category `amo-validation`, with AMO's own severities) and errors (category `amo`) are appended and the report is written again ([[AMO Signing]]).
 
 ### Exit codes
 
