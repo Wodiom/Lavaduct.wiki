@@ -6,18 +6,27 @@ See also: [[Architecture]] · [[Conversion Pipeline]] · [[Firefox Quirks]] · [
 
 ---
 
-## Unreleased
+## v0.1.7, 2026-12-17
 
-The npm package moves from `@magicelk235/lavaduct` to `@wodiom/lavaduct`, and the README presents lavaduct on its own and as the Lavaduct app's engine rather than as viaduct's Firefox engine (`4f8cd5c`). `@magicelk235/lavaduct` stays at 0.1.6 for Viaduct for Mac up to 1.5, whose `@magicelk235/viaduct` 2.x installs the newest `@magicelk235/lavaduct` 0.1.x.
+The first `@wodiom/lavaduct` version published by `publish.yml`; 0.1.6 went up by hand. The package's first trusted publisher had expired unused and was replaced on npmjs.com; the publish job was cancelled twice because GitHub had no macOS runner to give it and went through on the third attempt, after which `publish.yml` moved to `ubuntu-latest` (`14cf383`). See [[Testing and Debugging#ci]].
 
-The round of 2026-12-16 converted 16 Web Store extensions, loaded each into a headless Firefox 161 and read their errors back, alongside a review of every area of the source:
+The fixes come from the round of 2026-12-16, which converted 16 Web Store extensions, loaded each into a headless Firefox 161 and read their errors back, alongside a review of every area of the source:
 
 - `webNavigation` filters without a url list, a port's error as `lastError` in `onDisconnect`, and `lastError` read as `undefined` without an error (`0f36797`). Acrobat's background and LastPass's privacy check ran into them. See [[Firefox Quirks]] E13, F34 and F35.
 - The `runtime.onMessage` wrapper lets go of listeners the add-on removes (`bce08e4`).
 - The webpack chunk check no longer backtracks exponentially on a file with many comments ahead of real code (`1f3e506`).
 - A BiDi start (`--headless`, `--uninstall`) gives up a WebSocket handshake that never finishes at its deadline instead of hanging (`2b8a890`).
 - `CONVERSION_REPORT.md` escapes the extension's strings (`30ec8df`).
-- The unused `moveInto` helper is gone (`560aa51`).
+- The unused `moveInto` helper is gone (`560aa51`), and the extract tests remove their temp folders (`8a40bd8`).
+- Version bump (`29a7126`).
+
+---
+
+## `@wodiom/lavaduct` 0.1.6, 2026-12-11
+
+The npm package moved from `@magicelk235/lavaduct` to `@wodiom/lavaduct`, and the README presented lavaduct on its own and as the Lavaduct app's engine rather than as viaduct's Firefox engine (`4f8cd5c`). `@magicelk235/lavaduct` stays at 0.1.6 for Viaduct for Mac up to 1.5, whose `@magicelk235/viaduct` 2.x installs the newest `@magicelk235/lavaduct` 0.1.x.
+
+---
 
 ## v0.1.6, 2026-11-20
 
